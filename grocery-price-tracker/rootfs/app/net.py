@@ -23,7 +23,7 @@ import safehttp
 _LOGGER = logging.getLogger(__name__)
 
 USER_AGENT = "GroceryPriceTracker/0.1 (Home Assistant app)"
-MIN_GAP_SECONDS = 5.0  # between two requests to one host (Shopify answers 429 to faster)
+MIN_GAP_SECONDS = 60.0  # one request per host (store) per minute; Shopify answers 429 to much faster
 ROBOTS_TTL_SECONDS = 24 * 3600
 MAX_PAGE_BYTES = 6 * 1024 * 1024
 DEFAULT_RETRY_AFTER = 15 * 60
@@ -161,6 +161,7 @@ class Polite:
     min_gap: float = MIN_GAP_SECONDS
     user_agent: str = USER_AGENT
     timeout: float = 30.0
+    stop: threading.Event | None = None  # set while the app stops: a pending wait ends at once
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _last: dict[str, float] = field(default_factory=dict, repr=False)
     _cooldown: dict[str, float] = field(default_factory=dict, repr=False)
@@ -198,7 +199,12 @@ class Polite:
             wait = self._last.get(host, -1e12) + self.min_gap - self.clock()
             self._last[host] = self.clock() + max(wait, 0.0)
         if wait > 0:
-            self.sleep(wait)
+            if self.stop is None:
+                self.sleep(wait)
+            elif self.stop.wait(wait):
+                raise NetError("The app is stopping")
+        if self.stop is not None and self.stop.is_set():
+            raise NetError("The app is stopping")
 
     def _rate_limited(self, host: str, seconds: float) -> RateLimited:
         with self._lock:

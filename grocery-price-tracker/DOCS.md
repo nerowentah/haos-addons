@@ -73,6 +73,8 @@ Every section has the same layout: one wide card with its buttons in the header,
 
 Village Grocer and Jaya Grocer run one storefront per outlet, and each outlet has its own prices. Pick yours with **Edit** on the vendor. These sites resolve a postcode in the browser, so the app cannot choose the outlet from the postcode alone.
 
+**Rate limit:** the app sends at most one request a minute to each shop, robots.txt included. A run takes the shops in turn, so many URLs at one shop take about a minute each, while different shops are read side by side.
+
 **Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt. The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this. Use **Enter price** on its product URL to compare it anyway: the price counts until it is older than twice the parse interval, and the row shows ✎. Its physical stores are also covered by PriceCatcher.
 
 ## Good to know

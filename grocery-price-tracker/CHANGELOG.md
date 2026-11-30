@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- **One request a minute per shop.** The app now waits 60 seconds between two requests to the same shop (it was 5 seconds). This covers robots.txt, product pages, searches and Sheng Siong's method calls.
+- Due price checks take the shops in turn, so a wait for one shop overlaps the work on the others. A search across all vendors reads every robots.txt first, so the per-shop waits run side by side.
+- Stopping the app no longer waits out a pending gap.
+
 ## 0.4.1
 
 - The **Recent runs** table is removed from the overview.

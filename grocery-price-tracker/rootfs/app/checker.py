@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import logging
 import random
@@ -37,6 +38,19 @@ JITTER = 0.1  # +-10% of the interval
 CUSTOM_KEY = re.compile(r"[^a-z0-9]+")
 
 type Notify = Callable[[str, str], None]
+
+
+def round_robin(offers: list[Offer]) -> list[Offer]:
+    """One offer per host in turn (first-due order kept per host): the per-host wait overlaps other hosts."""
+
+    by_host: dict[str, list[Offer]] = {}
+    for offer in offers:
+        by_host.setdefault(urlsplit(offer.url).hostname or "", []).append(offer)
+    queues = list(by_host.values())
+    out: list[Offer] = []
+    for index in range(max((len(q) for q in queues), default=0)):
+        out.extend(q[index] for q in queues if index < len(q))
+    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +273,7 @@ class Checker:
         checked = changed = failed = 0
         skip_hosts: set[str] = set()
         try:
-            for offer in self.db.due_offers(iso(self.clock()), limit):
+            for offer in round_robin(self.db.due_offers(iso(self.clock()), limit)):
                 vendor = vendors.get(offer.vendor_id)
                 host = urlsplit(offer.url).hostname or ""
                 if vendor is None or host in skip_hosts:
@@ -383,9 +397,11 @@ class Checker:
         """Search every enabled vendor that can; (vendor, results, error) per vendor."""
 
         out: list[tuple[Vendor, list[ProductData], str]] = []
-        for vendor in self.db.vendors():
-            if not vendor.enabled or not vendor.can_search:
-                continue
+        searchable = [v for v in self.db.vendors() if v.enabled and v.can_search]
+        for vendor in searchable:  # every robots.txt first: the searches then wait out one gap together
+            with contextlib.suppress(net.NetError, ValueError):  # the search below reports it
+                self.client.allowed(vendor.base_url)
+        for vendor in searchable:
             self.client.start_run(per_vendor_budget)
             try:
                 found = self.adapter_for(vendor).search(self.client, vendor, query)

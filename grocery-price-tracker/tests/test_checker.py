@@ -158,6 +158,24 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(vendor.status, "ok")
 
 
+class RoundRobinTest(unittest.TestCase):
+    def test_hosts_take_turns_in_first_due_order(self) -> None:
+        db = memory_db()
+        self.addCleanup(db.close)
+        db.seed_vendors(PRESETS)
+        cold = next(v for v in db.vendors() if v.key == "cold-storage")
+        urls = [
+            "https://coldstorage.com.sg/product/a1",
+            "https://coldstorage.com.sg/product/a2",
+            "https://shop.example/p/b1",
+        ]
+        for url in urls:
+            db.add_offer(cold.id, url, next_check=NOW.isoformat())
+        offers = db.due_offers("9999-01-01", 10)
+        self.assertEqual([o.url for o in offers], urls)
+        self.assertEqual([o.url for o in checker.round_robin(offers)], [urls[0], urls[2], urls[1]])
+
+
 class ManualAndBulkTest(unittest.TestCase):
     def setUp(self) -> None:
         self.db = memory_db()

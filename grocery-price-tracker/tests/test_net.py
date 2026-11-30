@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -59,6 +60,31 @@ class SpacingTest(unittest.TestCase):
         client.request("https://shop.example/p/1")
         client.request("https://shop.example/p/2")
         self.assertGreaterEqual(sum(clock.slept), 2 * net.MIN_GAP_SECONDS - 0.01)
+
+    def test_two_hosts_do_not_wait_on_each_other(self) -> None:
+        transport = FakeTransport()
+        transport.add("https://a.example/p/", "ok")
+        transport.add("https://b.example/p/", "ok")
+        clock = Clock()
+        client = polite(transport, clock)
+        client.allowed("https://a.example/p/1")
+        client.allowed("https://b.example/p/1")
+        clock.now += net.MIN_GAP_SECONDS
+        client.request("https://a.example/p/1")
+        client.request("https://b.example/p/1")
+        self.assertEqual(clock.slept, [])
+
+    def test_a_stopping_app_ends_the_wait(self) -> None:
+        transport = FakeTransport()
+        transport.add("https://shop.example/p/", "ok")
+        stop = threading.Event()
+        client = polite(transport)
+        client.request("https://shop.example/p/1")  # robots.txt and a page: the fake clock sleeps
+        client.stop = stop
+        stop.set()
+        with self.assertRaises(net.NetError) as caught:
+            client.request("https://shop.example/p/2")
+        self.assertIn("stopping", str(caught.exception))
 
     def test_the_run_budget_stops_requests(self) -> None:
         transport = FakeTransport()
