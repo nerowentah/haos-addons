@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.4
+
+- **Shared panel update:** tables can have a search box, and a long address in a message now wraps instead of running past the card on a phone. Nothing else changes in this app's panel.
+
 ## 1.13.3
 
 - **Shared panel update:** tables can now show price-matrix cells, columns that stay put while you scroll sideways, and a note line. A table no longer makes the page wider than a phone screen.

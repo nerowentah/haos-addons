@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- **Search in the price comparison.** Type in the box above the table and the rows filter as you type, by item name, brand, size, category or store; for example, "jaya" shows everything Jaya Grocer has a price for. Press **Enter**, or the **Search** button shown when nothing matches, to search every shop online for that word. The results show right under the table after a minute or two, because the app asks each shop at most once a minute.
+- **Track a search result without picking an item first:** a new item is made from the product's name and size, so it shows up in the price comparison straight away.
+- A long web address in a message now wraps instead of running past the card on a phone.
+
 ## 0.4.2
 
 - **One request a minute per shop.** The app now waits 60 seconds between two requests to the same shop (it was 5 seconds). This covers robots.txt, product pages, searches and Sheng Siong's method calls.

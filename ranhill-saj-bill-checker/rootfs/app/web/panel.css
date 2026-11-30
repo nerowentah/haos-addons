@@ -384,6 +384,11 @@ a.btn {
   gap: 8px;
 }
 
+.notice > span {
+  min-width: 0;
+  overflow-wrap: anywhere; /* a long address in a message wraps instead of running out of the card */
+}
+
 .notice-icon {
   width: 18px;
   height: 18px;
@@ -764,6 +769,65 @@ details.toggles > summary:focus-visible {
   font-size: 11px;
   color: var(--text2);
   text-align: right;
+}
+
+/* A table's search box: filters its rows as you type. */
+.table-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.table-search:focus-within {
+  border-color: var(--primary);
+}
+
+.table-search-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: var(--text2);
+}
+
+.table-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  padding: 9px 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.table-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.table-search-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.table-search-clear[hidden],
+.table-search-none[hidden],
+.table tr[hidden] {
+  display: none;
+}
+
+.table-search-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .cell-sub {

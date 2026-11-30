@@ -955,27 +955,38 @@ def table_row(
     *,
     actions: Sequence[Mapping[str, object]] = (),
     tone: str = "",
+    search: str = "",
 ) -> dict[str, object]:
-    """A table row: ``cells`` maps column keys to text or :func:`cell`; ``actions`` are :func:`action` buttons."""
+    """A table row: ``cells`` maps column keys to text or :func:`cell`; ``actions`` are :func:`action` buttons.
+
+    ``search`` is the text a table's search box matches this row on (default: the row's visible text).
+    """
 
     return {
         "id": row_id,
         "cells": {key: cell(value) if not isinstance(value, Mapping) else dict(value) for key, value in cells.items()},
         "actions": [dict(item) for item in actions],
         "tone": tone,
+        "search": search[:500],
     }
 
 
-def table(
+def table(  # noqa: PLR0913 - view-model fields
     columns: Sequence[Mapping[str, object]],
     rows: Sequence[Mapping[str, object]],
     *,
     empty: str = "Nothing here yet",
     title: str = "",
     note: str = "",
+    search: str = "",
+    search_action: str = "",
 ) -> dict[str, object]:
     """A table for a card's ``table``: scrolls sideways on narrow screens, ``empty`` shows when there are no rows,
-    ``note`` is a small line under it (such as when the figures were last updated)."""
+    ``note`` is a small line under it (such as when the figures were last updated).
+
+    ``search`` (its placeholder text) adds a box that filters the rows as you type, in the browser; with
+    ``search_action``, Enter (or the button shown when nothing matches) runs that action with ``{"q": text}``.
+    """
 
     return {
         "title": title,
@@ -983,4 +994,6 @@ def table(
         "rows": [dict(r) for r in rows],
         "empty": empty,
         "note": note,
+        "search": search,
+        "search_action": search_action,
     }
