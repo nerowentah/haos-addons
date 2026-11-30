@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 import net
 import vendors
 from db import Vendor
+from structured import ProductData
 from helpers import Clock, FakeTransport, fixture, polite
 
 
@@ -197,6 +198,14 @@ class AdapterTest(unittest.TestCase):
         self.assertNotIn("192.0.2.10", str(failure))
         plain = vendors._ws_failure("shop.example", OSError("timed out -+-+- secret body"))
         self.assertEqual(str(plain), "shop.example could not be reached: timed out")
+
+    def test_search_results_matching_the_words_come_first(self) -> None:
+        found = [
+            ProductData(title="Hair Shampoo 1000g", price=19.9),
+            ProductData(title="Kirei Kirei Handwash 250ml", price=2.85),
+        ]
+        self.assertEqual([p.title for p in vendors.rank(found, "kirei kirei")], ["Kirei Kirei Handwash 250ml"])
+        self.assertEqual(len(vendors.rank(found, "toothpaste")), 2)  # nothing matches: keep the shop's own order
 
     def test_probe_reports_a_blocked_vendor(self) -> None:
         transport = FakeTransport()

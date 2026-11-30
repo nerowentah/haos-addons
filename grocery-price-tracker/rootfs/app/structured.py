@@ -343,6 +343,8 @@ def parse_product_page(page: str, url: str) -> ProductData:
         found = pick_for_url(products, url)
     if found is None:
         found = parse_opengraph(page)
+    if found is None:
+        found = parse_magento_product(page)
     if found is None or not found.ok:
         raise ParseError("No product price in the page's structured data")
     if not found.title:
@@ -357,6 +359,8 @@ def parse_listing(page: str) -> list[ProductData]:
     products = walk_products(data, "next-data") if data is not None else []
     if not products:
         products = [p for value in rsc_values(page) for p in walk_products(value, "next-rsc")]
+    if not products:
+        products = parse_magento_listing(page)
     unique: dict[str, ProductData] = {}
     for product in products:
         unique.setdefault(product.url or product.external_id or product.title, product)
@@ -421,3 +425,96 @@ def parse_shopify_suggest(data: object) -> list[ProductData]:
             )
         )
     return out
+
+
+# -- Magento 2 price boxes ----------------------------------------------------------------------------------
+# Magento renders every price as ``data-price-amount`` + ``data-price-type`` (finalPrice / oldPrice) for its
+# own price widgets; the attributes are the same in every Magento theme.
+_MAGENTO_BOX = re.compile(r'data-price-box="product-id-(\d+)"')
+_MAGENTO_PRICE = re.compile(r'data-price-amount="([\d.]+)"\s+data-price-type="(\w+)"')
+_MAGENTO_FORM_ID = re.compile(r'name="product"\s+value="(\d+)"')
+_MAGENTO_ITEM = re.compile(
+    r'<a\s+href="(https://[^"]+)"[^>]*>\s*<strong\s+class="product-item-name">\s*'
+    r'<span\s+class="product-item-link">([^<]+)</span>',
+    re.DOTALL,
+)
+_META_CONTENT = r'<meta\s+property="{key}"\s+content="([^"]*)"'
+MAGENTO_BOX_SPAN = 1500  # characters after a price box that still belong to it
+
+
+def _magento_prices(page: str, start: int) -> tuple[float | None, float | None]:
+    final = regular = None
+    for amount, kind in _MAGENTO_PRICE.findall(page[start : start + MAGENTO_BOX_SPAN]):
+        if kind == "finalPrice" and final is None:
+            final = money(amount)
+        elif kind == "oldPrice" and regular is None:
+            regular = money(amount)
+    if final is not None and regular is not None and regular <= final:
+        regular = None
+    return final, regular
+
+
+def _magento_stock(chunk: str) -> bool | None:
+    if re.search(r'class="stock\s+unavailable"|out-of-stock|Out of stock', chunk, re.IGNORECASE):
+        return False
+    if re.search(r'class="stock\s+available"', chunk):
+        return True
+    return None
+
+
+def parse_magento_product(page: str) -> ProductData | None:
+    """A Magento 2 product page: the price box of the product in its add-to-cart form."""
+
+    if "data-price-box=" not in page:
+        return None
+    form = _MAGENTO_FORM_ID.search(page)
+    boxes = {m.group(1): m.start() for m in reversed(list(_MAGENTO_BOX.finditer(page)))}
+    product_id = form.group(1) if form and form.group(1) in boxes else next(iter(boxes), None)
+    if product_id is None:
+        return None
+    final, regular = _magento_prices(page, boxes[product_id])
+    if final is None:
+        return None
+    title_match = re.search(_META_CONTENT.format(key="og:title"), page)
+    url_match = re.search(_META_CONTENT.format(key="og:url"), page)
+    main = page[: boxes[product_id] + MAGENTO_BOX_SPAN]
+    return ProductData(
+        title=html_lib.unescape(title_match.group(1)).strip() if title_match else page_title(page),
+        price=final,
+        regular_price=regular,
+        in_stock=_magento_stock(main[-4000:]),
+        external_id=product_id,
+        url=url_match.group(1) if url_match else "",
+        method="magento-pricebox",
+    )
+
+
+def parse_magento_listing(page: str) -> list[ProductData]:
+    """Every product of a Magento 2 search or category page (name, link and its price box)."""
+
+    out: list[ProductData] = []
+    items = list(_MAGENTO_ITEM.finditer(page))
+    for index, match in enumerate(items):
+        end = items[index + 1].start() if index + 1 < len(items) else len(page)
+        chunk = page[match.end() : end]
+        box = _MAGENTO_BOX.search(chunk)
+        if box is None:
+            continue
+        final, regular = _magento_prices(chunk, box.start())
+        if final is None:
+            continue
+        out.append(
+            ProductData(
+                title=html_lib.unescape(match.group(2)).strip(),
+                price=final,
+                regular_price=regular,
+                in_stock=_magento_stock(chunk[: box.start() + MAGENTO_BOX_SPAN]),
+                external_id=box.group(1),
+                url=match.group(1),
+                method="magento-pricebox",
+            )
+        )
+    unique: dict[str, ProductData] = {}
+    for product in out:
+        unique.setdefault(product.url, product)
+    return list(unique.values())

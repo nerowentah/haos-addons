@@ -21,7 +21,7 @@ from pathlib import Path
 
 from config import DATA_DB, SHARE_DB
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 COUNTRIES = ("MY", "SG")
 CURRENCY = {"MY": "MYR", "SG": "SGD"}
 SYMBOL = {"MYR": "RM", "SGD": "S$"}
@@ -210,6 +210,7 @@ class Offer:
     last_changed: str | None
     last_ok: str | None
     next_check: str | None
+    manual: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,6 +351,7 @@ def _offer(row: sqlite3.Row) -> Offer:
         last_changed=row["last_changed"],
         last_ok=row["last_ok"],
         next_check=row["next_check"],
+        manual=bool(row["manual"]),
     )
 
 
@@ -423,6 +425,11 @@ class Database:
             )
         if version < 1:
             self._conn.executescript(f"BEGIN; {_SCHEMA_V1} PRAGMA user_version = 1; COMMIT;")
+        if version < 2:  # noqa: PLR2004 - schema version
+            # manual: the price was entered by hand (a site that cannot be read); the schedule skips it.
+            self._conn.executescript(
+                "BEGIN; ALTER TABLE offers ADD COLUMN manual INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 2; COMMIT;"
+            )
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -644,12 +651,45 @@ class Database:
         with self.tx() as conn:
             conn.execute("DELETE FROM offers WHERE id = ?", (offer_id,))
 
+    def set_manual_price(  # noqa: PLR0913 - what the user typed
+        self,
+        offer_id: int,
+        *,
+        price: float,
+        regular_price: float | None,
+        in_stock: bool,
+        currency: str,
+        at: str | None = None,
+    ) -> None:
+        """A price typed in by the user: valid, counted until it is older than the parse interval twice."""
+
+        moment = at or now_iso()
+        self.record_check(
+            offer_id,
+            status="ok",
+            reason="Price entered by hand",
+            valid=True,
+            next_check="9999-12-31T00:00:00+00:00",
+            price=price,
+            regular_price=regular_price,
+            currency=currency,
+            in_stock=in_stock,
+            method="manual",
+            at=moment,
+        )
+        with self.tx() as conn:
+            conn.execute("UPDATE offers SET manual = 1 WHERE id = ?", (offer_id,))
+
+    def clear_manual(self, offer_id: int) -> None:
+        with self.tx() as conn:
+            conn.execute("UPDATE offers SET manual = 0 WHERE id = ?", (offer_id,))
+
     def due_offers(self, at: str, limit: int) -> list[Offer]:
         return [
             _offer(r)
             for r in self._rows(
                 "SELECT o.* FROM offers o JOIN vendors v ON v.id = o.vendor_id"
-                " WHERE v.enabled = 1 AND (o.next_check IS NULL OR o.next_check <= ?)"
+                " WHERE v.enabled = 1 AND o.manual = 0 AND (o.next_check IS NULL OR o.next_check <= ?)"
                 " ORDER BY o.next_check LIMIT ?",
                 (at, limit),
             )

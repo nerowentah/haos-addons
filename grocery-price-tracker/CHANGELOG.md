@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- **Venus Beauty (Singapore)** is a built-in vendor, with search. It is read from the Magento price boxes on its search and product pages: price, the price before a promotion, and stock.
+- **Several product URLs for one product.** **Add several URLs** (on the Product URLs card, or **Add product URLs** in an item's price view) takes one address per line from any shops, for example every shop's page for one Kirei Kirei hand soap. Each is matched to its vendor, or a custom vendor is created for a new shop. Each is read straight away, and the item's price view lists them cheapest first, with unit prices.
+- **Enter a price by hand** on a product URL, for a shop the app cannot read (AEON answers automated clients with bot protection, and the app does not try to get past it). A price entered this way counts in the comparison until it is older than twice the parse interval. **Check now** still tries the page and keeps your price when the page cannot be read.
+- **Search results that match the words you typed come first.** Shops tend to list their promotions first.
+- **Notes keep their line breaks.**
+
 ## 0.1.0
 
 First release.

@@ -157,6 +157,19 @@ class Checker:
 
         result = self.read(vendor, offer.url)
         now = self.clock()
+        if offer.manual and not result.ok:
+            # a hand-entered price stays as it is; only the reason of the failed read is shown
+            self.db.record_check(
+                offer.id,
+                status="ok",
+                reason=f"Price entered by hand ({result.reason[:200]})",
+                valid=True,
+                next_check="9999-12-31T00:00:00+00:00",
+                at=iso(now),
+            )
+            return result
+        if offer.manual:
+            self.db.clear_manual(offer.id)
         if result.ok and result.product is not None:
             product = result.product
             next_at = next_check_after(now, self.parse_days(), self.rng)
@@ -255,7 +268,7 @@ class Checker:
                 if found.status != "ok":
                     continue
                 for offer in self.db.offers(vendor_id=vendor.id):
-                    if offer.status not in {"ok", "unchecked"}:
+                    if not offer.manual and offer.status not in {"ok", "unchecked"}:
                         self.check_offer(offer, vendor)
         finally:
             self.client.start_run(None)
@@ -312,21 +325,7 @@ class Checker:
     def save_url(self, url: str, item_id: int | None, result: CheckResult) -> int:
         """Track a checked URL: the matching vendor, or a new custom vendor for its site."""
 
-        vendor = self.vendor_for_url(url)
-        if vendor is None:
-            spec_vendor = self.transient_vendor(url)
-            vendor_id = self.db.add_vendor(
-                VendorSpec(
-                    spec_vendor.key,
-                    spec_vendor.name,
-                    spec_vendor.country,
-                    spec_vendor.adapter,
-                    spec_vendor.base_url,
-                )
-            )
-            vendor = self.db.vendor(vendor_id)
-            if vendor is None:
-                raise DatabaseError("The new vendor could not be saved")
+        vendor = self.vendor_for_new_url(url)
         offer_id = self.db.add_offer(vendor.id, url, item_id=item_id, custom=True)
         if result.ok and result.product is not None:
             product = result.product
@@ -349,6 +348,49 @@ class Checker:
                 at=iso(self.clock()),
             )
         return offer_id
+
+    def vendor_for_new_url(self, url: str) -> Vendor:
+        """The vendor a pasted URL belongs to; a new custom vendor for a site that is not in the list."""
+
+        vendor = self.vendor_for_url(url)
+        if vendor is not None:
+            return vendor
+        found = self.transient_vendor(url)
+        vendor_id = self.db.add_vendor(VendorSpec(found.key, found.name, found.country, found.adapter, found.base_url))
+        saved = self.db.vendor(vendor_id)
+        if saved is None:
+            raise DatabaseError("The new vendor could not be saved")
+        return saved
+
+    def add_urls(self, urls: list[str], item_id: int | None) -> tuple[int, int, int, list[str]]:
+        """Track several product URLs for one item and read each now; (added, read, duplicates, problems)."""
+
+        added = read = duplicates = 0
+        problems: list[str] = []
+        known = {o.url for o in self.db.offers()}
+        for url in urls:
+            if url in known:
+                duplicates += 1
+                continue
+            self.client.start_run(12)
+            try:
+                vendor = self.vendor_for_new_url(url)
+                offer_id = self.db.add_offer(vendor.id, url, item_id=item_id)
+                offer = self.db.offer(offer_id)
+                if offer is None:
+                    continue
+                added += 1
+                known.add(url)
+                result = self.check_offer(offer, vendor)
+                if result.ok:
+                    read += 1
+                else:
+                    problems.append(f"{vendor.name}: {result.reason[:120]}")
+            except (DatabaseError, net.NetError) as err:
+                problems.append(f"{url[:60]}: {err}")
+            finally:
+                self.client.start_run(None)
+        return added, read, duplicates, problems
 
     def search_all(self, query: str, *, per_vendor_budget: int = 6) -> list[tuple[Vendor, list[ProductData], str]]:
         """Search every enabled vendor that can; (vendor, results, error) per vendor."""

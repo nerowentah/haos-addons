@@ -313,6 +313,17 @@ class PanelArgsTest(unittest.TestCase):
             with self.subTest(index=index), self.assertRaises(webui.PanelError):
                 call()
 
+    def test_multiline_keeps_line_breaks_but_not_control_characters(self) -> None:
+        args = webui.PanelArgs(
+            {"notes": "a\r\nb\tc ", "urls": " https://a.example/1 \n\n https://b.example/2\n", "bad": "a\x00b"}
+        )
+        self.assertEqual(args.multiline("notes"), "a\nb\tc")
+        self.assertEqual(args.lines("urls"), ["https://a.example/1", "https://b.example/2"])
+        with self.assertRaises(webui.PanelError):
+            args.multiline("bad")
+        with self.assertRaises(webui.PanelError):
+            webui.PanelArgs({"urls": "x\n" * 5}).lines("urls", max_lines=4)
+
 
 class ViewModelHelpersTest(unittest.TestCase):
     def test_form_actions_and_fields(self) -> None:

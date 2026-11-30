@@ -55,6 +55,7 @@ OPTIONS_CHECK_SECONDS = 30
 PHONE_CHECK_SECONDS = 300
 DUE_CHECK_SECONDS = 600
 STORE_SAVE_SECONDS = 60
+SHOWN_PROBLEMS = 3
 RESULT_KEEP_SECONDS = 600  # a custom-URL result or search stays on the page this long
 WEB_DIR = Path(__file__).resolve().parent / "web"
 NOTIFICATION_ID = "grocery_price_tracker"
@@ -293,6 +294,16 @@ class App:
             self.search_result = SearchResult(query, found, time.monotonic())
         total = sum(len(p) for _vid, _name, p, _err in found)
         return f"Search '{query}': {total} products from {len(found)} vendors"
+
+    def job_add_urls(self, urls: list[str], item_id: int | None) -> str:
+        added, read, duplicates, problems = self.checker.add_urls(urls, item_id)
+        parts = [f"Added {added} product URL{'s' if added != 1 else ''}, {read} read"]
+        if duplicates:
+            parts.append(f"{duplicates} already tracked")
+        if problems:
+            shown = problems[:SHOWN_PROBLEMS]
+            parts.append("not read: " + "; ".join(shown) + ("…" if len(problems) > len(shown) else ""))
+        return ", ".join(parts)
 
     def job_check_offer(self, offer_id: int) -> str:
         offer = self.db.offer(offer_id)

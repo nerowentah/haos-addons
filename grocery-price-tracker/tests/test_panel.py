@@ -99,6 +99,29 @@ class PanelTest(unittest.TestCase):
         self.act("item.delete", id=str(item.id))
         self.assertEqual(self.db.items(), [])
 
+    def test_bulk_urls_and_notes_on_several_lines(self) -> None:
+        self.act("item.add", name="Kirei Kirei 250ml", notes="refill\nor bottle")
+        item = self.db.items()[0]
+        self.assertEqual(item.notes, "refill\nor bottle")
+        venus = "https://www.venusbeauty.com.sg/kirei-kirei-handwash-250ml-blooming-floral.html"
+        self.transport.add(venus, fixture("magento_product.html"))
+        self.act("offer.bulk", urls=f"{venus}\r\n\n{venus}\n", item_id=str(item.id))
+        self.run_jobs()
+        offers = self.db.offers(item_id=item.id)
+        self.assertEqual([o.price for o in offers], [2.85])  # the same address twice is tracked once
+        with self.assertRaises(webui.PanelError):
+            self.act("offer.bulk", urls="https://ok.example/p\nnot a url")
+
+    def test_enter_a_price_by_hand(self) -> None:
+        aeon = next(v for v in self.db.vendors() if v.key == "aeon")
+        offer_id = self.db.add_offer(aeon.id, "https://myaeon2go.com/products/example")
+        self.act("offer.manual", id=str(offer_id), price="4.50", regular_price="5.00", in_stock=True)
+        offer = self.db.offer(offer_id)
+        assert offer is not None
+        self.assertEqual((offer.price, offer.regular_price, offer.manual, offer.currency), (4.5, 5.0, True, "MYR"))
+        with self.assertRaises(webui.PanelError):
+            self.act("offer.manual", id=str(offer_id), price="")
+
     def test_bad_input_is_a_message(self) -> None:
         for action_id, args in (
             ("item.add", {"name": ""}),
