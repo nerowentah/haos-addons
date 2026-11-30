@@ -6,6 +6,7 @@ const POLL_MS = 5000;
 const THEME_SYNC_MS = 3000;
 const MAX_UPLOAD_FILES = 8;
 const MAX_UPLOAD_BYTES = 64 * 1024;
+const TYPEAHEAD_MS = 250;
 // Home Assistant theme variable -> panel variable.
 const THEME_VARS = {
   "--primary-color": "--primary",
@@ -214,17 +215,177 @@ function pickFiles(accept) {
   });
 }
 
+function fieldInput(field, id) {
+  // One form input; returns { el, read } where read() gives the value to send (or throws a message).
+  const kind = field.kind || "text";
+  const attrs = { id, name: field.key, required: field.required, placeholder: field.placeholder || null };
+  if (kind === "checkbox") {
+    const input = h("input", { ...attrs, type: "checkbox", required: false, checked: Boolean(field.value) });
+    return { el: input, read: () => input.checked, inline: true };
+  }
+  if (kind === "textarea") {
+    const input = h("textarea", { ...attrs, rows: "3" });
+    input.value = field.value === null || field.value === undefined ? "" : String(field.value);
+    return { el: input, read: () => input.value };
+  }
+  if (kind === "select") {
+    const input = h(
+      "select",
+      attrs,
+      !field.required && h("option", { value: "" }, "—"),
+      (field.options || []).map((o) => h("option", { value: o.value, selected: String(field.value ?? "") === o.value }, o.label)),
+    );
+    return { el: input, read: () => input.value };
+  }
+  if (kind === "search") return searchInput(field, attrs);
+  const type = { number: "number", date: "date", url: "url" }[kind] || "text";
+  const input = h("input", {
+    ...attrs,
+    type,
+    min: field.min ?? null,
+    max: field.max ?? null,
+    step: kind === "number" ? (field.step ?? "any") : null,
+    inputmode: kind === "number" ? "decimal" : null,
+    autocomplete: "off",
+  });
+  input.value = field.value === null || field.value === undefined ? "" : String(field.value);
+  if (kind === "number") return { el: input, read: () => (input.value.trim() === "" ? null : Number(input.value)) };
+  return { el: input, read: () => input.value };
+}
+
+function searchInput(field, attrs) {
+  // A typeahead: typed text queries api/options; picking a suggestion sets the value to send.
+  let chosen = field.value === null || field.value === undefined ? "" : String(field.value);
+  const input = h("input", { ...attrs, type: "text", autocomplete: "off", role: "combobox", "aria-autocomplete": "list" });
+  input.value = field.value_label || chosen;
+  const list = h("ul", { class: "suggest", role: "listbox", hidden: true });
+  let timer = 0;
+  let seq = 0;
+  const close = () => (list.hidden = true);
+  const show = (options) => {
+    list.replaceChildren(
+      ...options.map((o) => {
+        const li = h("li", { role: "option", tabindex: "-1" }, h("span", {}, o.label), o.description && h("span", { class: "suggest-desc" }, o.description));
+        li.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          chosen = o.value;
+          input.value = o.label;
+          close();
+        });
+        return li;
+      }),
+    );
+    list.hidden = options.length === 0;
+  };
+  input.addEventListener("input", () => {
+    chosen = "";
+    clearTimeout(timer);
+    const query = input.value.trim();
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const url = `api/options?source=${encodeURIComponent(field.source)}&q=${encodeURIComponent(query)}`;
+        const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+        const data = await response.json();
+        if (mine === seq) show(response.ok ? data.options || [] : []);
+      } catch (_err) {
+        if (mine === seq) close();
+      }
+    }, TYPEAHEAD_MS);
+  });
+  input.addEventListener("focus", () => input.value === "" && input.dispatchEvent(new Event("input")));
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (event) => event.key === "Escape" && !list.hidden && (event.stopPropagation(), close()));
+  const wrap = h("div", { class: "suggest-wrap" }, input, list);
+  return {
+    el: wrap,
+    read: () => {
+      if (chosen) return chosen;
+      if (field.free) return input.value;
+      if (input.value.trim() !== "") throw new Error(`${field.label}: pick one of the suggestions`);
+      return "";
+    },
+  };
+}
+
+function openForm(item) {
+  // A modal dialog with the action's fields; resolves to the values, or null when cancelled.
+  return new Promise((resolve) => {
+    const readers = [];
+    const rows = (item.form || []).map((field, index) => {
+      const id = `f-${index}-${field.key}`;
+      const input = fieldInput(field, id);
+      readers.push([field, input.read]);
+      return h(
+        "div",
+        { class: `form-row${input.inline ? " inline" : ""}` },
+        h("label", { for: id }, field.label, field.required && h("span", { class: "req", "aria-hidden": "true" }, " *")),
+        input.el,
+        field.description && h("div", { class: "form-desc" }, field.description),
+      );
+    });
+    const error = h("div", { class: "form-error", role: "alert", hidden: true });
+    const cancel = h("button", { class: "btn", type: "button" }, "Cancel");
+    const save = h("button", { class: `btn filled${item.danger ? " danger" : ""}`, type: "submit" }, item.submit || "Save");
+    const form = h("form", { class: "form", method: "dialog", novalidate: true }, h("h3", { class: "form-title" }, item.form_title || item.label), rows, error, h("div", { class: "form-actions" }, cancel, save));
+    const dialog = h("dialog", { class: "form-dialog" }, form);
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      dialog.close();
+      dialog.remove();
+      pending -= 1;
+      resolve(value);
+    };
+    cancel.addEventListener("click", () => done(null));
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      done(null);
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!form.reportValidity()) return;
+      const values = {};
+      try {
+        for (const [field, read] of readers) values[field.key] = read();
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        return;
+      }
+      done(values);
+    });
+    pending += 1; // the 5 s refresh waits while the dialog is open
+    document.body.append(dialog);
+    dialog.showModal();
+    const first = form.querySelector("input:not([type=checkbox]), select, textarea");
+    if (first) first.focus();
+  });
+}
+
 function renderAction(item) {
   if (item.path || item.url) return renderLinkButton({ ...item, button: item.label }, item.icon);
   const button = h(
     "button",
-    { class: `btn${item.danger ? " danger" : ""}`, type: "button", disabled: item.disabled, title: item.disabled ? item.reason : null },
+    {
+      class: `btn${item.danger ? " danger" : ""}${item.compact ? " compact" : ""}`,
+      type: "button",
+      disabled: item.disabled,
+      title: item.disabled ? item.reason : item.compact && item.icon ? item.label : null,
+      "aria-label": item.compact && item.icon ? item.label : null,
+    },
     mdi(item.icon, "btn-icon"),
-    item.label,
+    item.compact && item.icon ? null : item.label,
   );
   button.addEventListener("click", async () => {
     if (item.confirm && !window.confirm(item.confirm)) return;
     const args = { ...(item.args || {}) };
+    if (item.form && item.form.length > 0) {
+      const values = await openForm(item);
+      if (values === null) return;
+      Object.assign(args, values, item.args || {});
+    }
     if (item.upload) {
       const files = await pickFiles(item.upload);
       if (files === null) return;
@@ -249,6 +410,55 @@ function renderAction(item) {
     }
   });
   return button;
+}
+
+function renderCell(value, column) {
+  const c = value && typeof value === "object" ? value : { text: value === undefined || value === null || value === "" ? "-" : String(value) };
+  const text =
+    typeof c.url === "string" && c.url.startsWith("https://")
+      ? h("a", { href: c.url, target: "_blank", rel: "noopener noreferrer", title: c.url }, c.text)
+      : h("span", {}, c.text);
+  return h(
+    "td",
+    { class: `align-${column.align || "left"}${c.tone ? ` tone-${c.tone}` : ""}${c.strong ? " strong" : ""}`, "data-label": column.label },
+    text,
+    c.sub && h("div", { class: "cell-sub" }, c.sub),
+  );
+}
+
+function renderTable(table) {
+  const columns = table.columns || [];
+  const rows = table.rows || [];
+  const hasActions = rows.some((r) => (r.actions || []).length > 0);
+  if (rows.length === 0) {
+    return h("div", { class: "table-block" }, table.title && h("div", { class: "table-title" }, table.title), h("div", { class: "empty" }, table.empty || "Nothing here yet"));
+  }
+  return h(
+    "div",
+    { class: "table-block" },
+    table.title && h("div", { class: "table-title" }, table.title),
+    h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "table" },
+        h("thead", {}, h("tr", {}, columns.map((c) => h("th", { class: `align-${c.align || "left"}`, scope: "col" }, c.label)), hasActions && h("th", { class: "align-right" }, h("span", { class: "sr-only" }, "Actions")))),
+        h(
+          "tbody",
+          {},
+          rows.map((r) =>
+            h(
+              "tr",
+              { class: r.tone ? `tone-${r.tone}` : null },
+              columns.map((c) => renderCell((r.cells || {})[c.key], c)),
+              hasActions && h("td", { class: "row-actions align-right" }, (r.actions || []).map((a) => renderAction({ ...a, compact: true }))),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 function renderHero(items) {
@@ -378,7 +588,7 @@ function renderCard(card) {
   const hero = card.hero || [];
   return h(
     "section",
-    { class: `card${card.off ? " is-off" : ""}` },
+    { class: `card${card.off ? " is-off" : ""}${card.wide ? " wide" : ""}` },
     h(
       "div",
       { class: "card-head" },
@@ -404,6 +614,7 @@ function renderCard(card) {
             h("div", {}, h("div", { class: "stat-label" }, s.label), h("div", { class: "stat-value" }, s.value, s.unit && s.value !== "-" && h("span", { class: "stat-unit" }, s.unit))),
           ),
         ),
+      card.table && renderTable(card.table),
     ),
     toggles.length > 0 && renderToggles(card, toggles),
     links.length > 0 &&
@@ -427,7 +638,7 @@ function renderCard(card) {
         mdi(card.notice.tone === "ok" || card.notice.tone === "neutral" ? "mdi:information" : "mdi:alert", "notice-icon"),
         h("span", {}, card.notice.text),
       ),
-    card.empty && stats.length === 0 && toggles.length === 0 && links.length === 0 && h("div", { class: `empty${card.mono ? " mono" : ""}` }, card.empty),
+    card.empty && stats.length === 0 && toggles.length === 0 && links.length === 0 && !card.table && h("div", { class: `empty${card.mono ? " mono" : ""}` }, card.empty),
     actions.length > 0 && h("div", { class: "actions" }, actions.map(renderAction)),
   );
 }

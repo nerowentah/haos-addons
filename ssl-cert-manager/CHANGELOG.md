@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- **Shared panel update:** the panel can now show forms with several fields, tables with per-row buttons, and type-ahead pickers (used by Grocery Price Tracker). Nothing changes in this app's panel.
+- **Shared HTTPS helper:** a new streaming call for other apps; this app's requests are unchanged.
+
 ## 0.1.6
 
 - **Image labels:** the maintainer is now given as the GitHub handle only, without an email address. No functional change.

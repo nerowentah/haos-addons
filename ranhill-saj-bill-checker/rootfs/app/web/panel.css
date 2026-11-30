@@ -583,3 +583,272 @@ details.toggles > summary:focus-visible {
     animation: none;
   }
 }
+
+/* Tables (a card's ``table``): scroll sideways on narrow screens. */
+.card.wide {
+  grid-column: 1 / -1;
+}
+
+.table-block {
+  margin: 8px 0 0;
+}
+
+.table-title {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  margin: 0 -16px;
+  padding: 0 16px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th,
+.table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--divider);
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.table th {
+  font-weight: 500;
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table td.align-left {
+  white-space: normal;
+  min-width: 96px;
+}
+
+.table .align-right {
+  text-align: right;
+}
+
+.table .align-center {
+  text-align: center;
+}
+
+.table td a {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+.table td a:hover {
+  text-decoration: underline;
+}
+
+.table td.strong {
+  font-weight: 600;
+}
+
+.table .tone-ok {
+  color: var(--success);
+}
+
+.table .tone-warn {
+  color: var(--warning);
+}
+
+.table .tone-error {
+  color: var(--error);
+}
+
+.table tr.tone-off td,
+.table .tone-off {
+  color: var(--text2);
+}
+
+.cell-sub {
+  font-size: 12px;
+  color: var(--text2);
+  white-space: normal;
+}
+
+.row-actions {
+  padding: 2px 0 2px 4px !important;
+}
+
+.btn.compact {
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 14px;
+}
+
+.btn.compact .btn-icon {
+  margin: 0;
+}
+
+.btn.filled {
+  background: var(--primary);
+  color: #fff;
+}
+
+.btn.filled:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 85%, #000);
+}
+
+.btn.filled.danger {
+  background: var(--error);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Form dialogs (an action's ``form``). */
+.form-dialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+}
+
+.form-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.form-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 400;
+}
+
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-row.inline {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.form-row label {
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.form-row.inline label {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.form-row .req {
+  color: var(--error);
+}
+
+.form-row input:not([type="checkbox"]),
+.form-row select,
+.form-row textarea {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.form-row input:focus-visible,
+.form-row select:focus-visible,
+.form-row textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
+.form-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+
+.form-desc {
+  font-size: 12px;
+  color: var(--text2);
+}
+
+.form-error {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+  color: var(--error);
+  font-size: 13px;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.suggest-wrap {
+  position: relative;
+}
+
+.suggest {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 2px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.suggest li {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.suggest li:hover {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+
+.suggest-desc {
+  font-size: 12px;
+  color: var(--text2);
+}

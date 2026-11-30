@@ -9,12 +9,17 @@ posts changes back:
 * ``GET  api/state``              -> ``get_state()``
 * ``POST api/toggle``  {id, value} -> ``on_toggle(id, value)``
 * ``POST api/action``  {id, args}  -> ``on_action(id, args)``
+* ``GET  api/options?source=&q=``  -> ``on_options(source, q)`` (typeahead for ``search`` form fields;
+  optional: an app without ``panel_options`` answers an empty list)
 
 Cards, sections, toggles, links and actions accept an optional ``icon`` (an
 ``mdi:`` name); ``web/icons.js`` holds the SVG paths of the names in use.
 
 An action with ``upload`` opens the browser's file picker first and sends the
 chosen text files as ``args["files"]`` (read them with :func:`uploaded_files`).
+An action with ``form`` (a list of :func:`field`) opens a dialog first and sends
+the values as flat ``args`` (read them with the :class:`PanelArgs` checks).
+A card may carry a ``table`` (:func:`table`, rows with their own actions); ``wide`` makes it span the row.
 
 Only the Supervisor ingress proxy (172.30.32.2) may connect; Home Assistant has
 already authenticated the user (and ``panel_admin`` limits it to admins).
@@ -32,16 +37,18 @@ Defence in depth on top of that:
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import logging
+import math
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +58,12 @@ MAX_BODY_BYTES = 1024 * 1024  # room for a few uploaded text files
 MAX_UPLOAD_FILES = 8
 MAX_UPLOAD_BYTES = 64 * 1024  # per file; the page checks this before sending
 MAX_TEXT_CHARS = 2000  # a line typed into a prompt
+MAX_URL_CHARS = 2000
+MAX_QUERY_CHARS = 100  # what a typeahead sends
+MAX_OPTIONS = 50  # what a typeahead shows
+MAX_IDS = 500
+FIELD_KINDS = frozenset({"text", "number", "select", "search", "checkbox", "textarea", "date", "url"})
+_SOURCE_NAME = re.compile(r"[a-z0-9_.:-]{1,64}")
 REQUEST_TIMEOUT_SECONDS = 15  # a client that stops sending is dropped
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -81,6 +94,7 @@ SECURITY_HEADERS = (
 StateGetter = Callable[[], dict[str, object]]
 ToggleHandler = Callable[[str, bool], None]
 ActionHandler = Callable[[str, "PanelArgs"], str | None]
+OptionsHandler = Callable[[str, str], list[dict[str, str]]]
 
 
 class PanelError(ValueError):
@@ -138,6 +152,94 @@ class PanelArgs(dict[str, object]):
             raise PanelError(f"{key} must be true or false")
         return value
 
+    def number(
+        self,
+        key: str,
+        *,
+        minimum: float | None = None,
+        maximum: float | None = None,
+        required: bool = False,
+        integer: bool = False,
+    ) -> float | None:
+        """A number from a ``number`` field (None when left empty and not ``required``)."""
+
+        value = self.get(key)
+        if isinstance(value, str):
+            value = value.strip()
+            if value:
+                try:
+                    value = float(value)
+                except ValueError:
+                    raise PanelError(f"{key} must be a number") from None
+        if value is None or value == "":
+            if required:
+                raise PanelError(f"{key} is required")
+            return None
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise PanelError(f"{key} must be a number")
+        number = float(value)
+        if not math.isfinite(number):
+            raise PanelError(f"{key} must be a number")
+        if integer and not number.is_integer():
+            raise PanelError(f"{key} must be a whole number")
+        if minimum is not None and number < minimum:
+            raise PanelError(f"{key} must be at least {minimum:g}")
+        if maximum is not None and number > maximum:
+            raise PanelError(f"{key} must be at most {maximum:g}")
+        return number
+
+    def choice(self, key: str, allowed: Collection[str], *, default: str | None = None) -> str:
+        """One of ``allowed`` (from a ``select`` field); ``default`` when the page sent nothing."""
+
+        text = self.text(key, max_len=200)
+        if not text and default is not None:
+            return default
+        if text not in allowed:
+            raise PanelError(f"{key} is not one of the choices")
+        return text
+
+    def ids(self, key: str, *, max_items: int = MAX_IDS) -> list[str]:
+        """A list of short identifiers (each a single line of at most 200 characters)."""
+
+        value = self.get(key)
+        if value is None:
+            return []
+        if not isinstance(value, list) or len(value) > max_items:
+            raise PanelError(f"{key} must be a list of at most {max_items} entries")
+        out: list[str] = []
+        for item in value:
+            if not isinstance(item, str | int) or isinstance(item, bool):
+                raise PanelError(f"{key} must be a list of identifiers")
+            text = str(item).strip()
+            if not text or len(text) > 200 or any(not char.isprintable() for char in text):  # noqa: PLR2004 - id length
+                raise PanelError(f"{key} must be a list of identifiers")
+            out.append(text)
+        return out
+
+    def url(self, key: str = "url", *, required: bool = True) -> str:
+        """An ``https://`` address with a host ("" when left empty and not ``required``)."""
+
+        text = self.text(key, max_len=MAX_URL_CHARS, required=required)
+        if not text:
+            return ""
+        parts = urlsplit(text)
+        if parts.scheme.lower() != "https" or not parts.hostname or parts.username or parts.password:
+            raise PanelError(f"{key} must be an https:// address")
+        if any(char.isspace() for char in text):
+            raise PanelError(f"{key} must not contain spaces")
+        return text
+
+    def date(self, key: str, *, required: bool = False) -> _dt.date | None:
+        """A ``YYYY-MM-DD`` date from a ``date`` field (None when left empty and not ``required``)."""
+
+        text = self.text(key, max_len=10, required=required)
+        if not text:
+            return None
+        try:
+            return _dt.date.fromisoformat(text)
+        except ValueError:
+            raise PanelError(f"{key} must be a date (YYYY-MM-DD)") from None
+
     def files(self) -> list[tuple[str, str]]:
         """``(name, text)`` of the files an ``upload`` action sent (see :func:`uploaded_files`)."""
 
@@ -186,6 +288,17 @@ class PanelRouter:
         if self.target is None:
             raise PanelError("Still starting; try again in a moment")
         return self.target.panel_action(action_id, args)
+
+    def on_options(self, source: str, query: str) -> list[dict[str, str]]:
+        """Forward a typeahead query to the target's optional ``panel_options(source, query)``."""
+
+        handler = getattr(self.target, "panel_options", None)
+        if handler is None:
+            return []
+        result = handler(source, query)
+        if not isinstance(result, list):
+            return []
+        return clean_options(result)
 
 
 class SetupView:
@@ -336,18 +449,21 @@ def wait_for_valid_config(
 class PanelServer:
     """Serves the panel files and the small JSON API on the ingress port."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the panel's callbacks
         self,
         web_dir: Path,
         get_state: StateGetter,
         on_toggle: ToggleHandler,
         on_action: ActionHandler,
         port: int = INGRESS_PORT,
+        *,
+        on_options: OptionsHandler | None = None,
     ) -> None:
         self.web_dir = web_dir.resolve()
         self.get_state = get_state
         self.on_toggle = on_toggle
         self.on_action = on_action
+        self.on_options = on_options
         self.port = port
         self._server: _Server | None = None
 
@@ -418,6 +534,9 @@ class _Handler(BaseHTTPRequestHandler):
                 _LOGGER.exception("Panel state failed")
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Could not build the panel state"})
             return
+        if path.endswith("/api/options") or path == "api/options":
+            self._send_options()
+            return
 
         name = path.rsplit("/", 1)[-1] or "index.html"
         web_dir = self.server_panel.web_dir
@@ -427,6 +546,30 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
         self._send(HTTPStatus.OK, target.read_bytes(), content_type)
+
+    def _send_options(self) -> None:
+        """Answer a typeahead: ``{"options": [{value, label}, ...]}`` (at most MAX_OPTIONS)."""
+
+        handler = self.server_panel.on_options
+        query = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+        source = (query.get("source") or [""])[0]
+        text = (query.get("q") or [""])[0].strip()
+        if handler is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            return
+        if not _SOURCE_NAME.fullmatch(source) or len(text) > MAX_QUERY_CHARS or not text.isprintable():
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid request"})
+            return
+        try:
+            options = clean_options(handler(source, text))
+        except PanelError as err:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
+            return
+        except Exception:
+            _LOGGER.exception("Panel options failed")
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Something went wrong; see the app log"})
+            return
+        self._send_json(HTTPStatus.OK, {"options": options})
 
     def do_POST(self) -> None:
         if not self._allowed():
@@ -540,6 +683,9 @@ def action(  # noqa: PLR0913 - view-model fields
     prompt: str = "",
     prompt_value: str = "",
     upload: str = "",
+    form: Sequence[Mapping[str, object]] | None = None,
+    form_title: str = "",
+    submit: str = "",
 ) -> dict[str, object]:
     """A button; ``confirm`` asks first, ``reason`` explains why it is disabled.
 
@@ -547,7 +693,12 @@ def action(  # noqa: PLR0913 - view-model fields
     ``upload`` (an ``accept`` list such as ``".pem,.crt"``) asks for text files first; they arrive as
     ``args["files"]`` (see :func:`uploaded_files`). Do not combine it with ``confirm``: browsers only open
     a file picker straight after a click.
+    ``form`` (a list of :func:`field`) opens a dialog titled ``form_title`` (button ``submit``) first; the
+    values arrive as flat ``args`` next to the fixed ones. Do not combine it with ``prompt`` or ``upload``.
     """
+
+    if form and (prompt or upload):
+        raise ValueError("an action with a form cannot also prompt or upload")
 
     return {
         "id": action_id,
@@ -561,6 +712,9 @@ def action(  # noqa: PLR0913 - view-model fields
         "prompt": prompt,
         "prompt_value": prompt_value,
         "upload": upload,
+        "form": [dict(item) for item in form or ()],
+        "form_title": form_title or label,
+        "submit": submit or "Save",
     }
 
 
@@ -643,3 +797,123 @@ def chart(title: str, bars: list[tuple[str, float]], unit: str = "", caption: st
         "caption": caption,
         "bars": [{"label": label, "value": round(float(value), 3)} for label, value in bars],
     }
+
+
+def field(  # noqa: PLR0913 - view-model fields
+    key: str,
+    label: str,
+    kind: str = "text",
+    *,
+    value: object = None,
+    options: Sequence[tuple[str, str]] = (),
+    required: bool = False,
+    minimum: float | None = None,
+    maximum: float | None = None,
+    step: float | None = None,
+    source: str = "",
+    value_label: str = "",
+    placeholder: str = "",
+    description: str = "",
+    free: bool = False,
+) -> dict[str, object]:
+    """One input of an action's ``form``.
+
+    ``kind``: text | number | select (``options`` = (value, label) pairs) | search (typeahead from
+    ``api/options?source=``; ``value``/``value_label`` pre-fill it, ``free`` also accepts typed text) |
+    checkbox | textarea | date | url.
+    """
+
+    if kind not in FIELD_KINDS:
+        raise ValueError(f"unknown field kind {kind!r}")
+    if kind == "search" and not _SOURCE_NAME.fullmatch(source):
+        raise ValueError("a search field needs a source name")
+    return {
+        "key": key,
+        "label": label,
+        "kind": kind,
+        "value": value,
+        "options": [{"value": str(v), "label": str(text)} for v, text in options],
+        "required": required,
+        "min": minimum,
+        "max": maximum,
+        "step": step,
+        "source": source,
+        "value_label": value_label,
+        "placeholder": placeholder,
+        "description": description,
+        "free": free,
+    }
+
+
+def option(value: object, label: str, description: str = "") -> dict[str, str]:
+    """One typeahead suggestion (what ``panel_options`` returns a list of)."""
+
+    return {"value": str(value), "label": label, "description": description}
+
+
+def clean_options(rows: Sequence[object]) -> list[dict[str, str]]:
+    """At most MAX_OPTIONS well-formed ``{value, label, description}`` suggestions."""
+
+    out: list[dict[str, str]] = []
+    for row_item in rows:
+        if not isinstance(row_item, Mapping):
+            continue
+        out.append(
+            {
+                "value": str(row_item.get("value", ""))[:200],
+                "label": str(row_item.get("label", ""))[:200],
+                "description": str(row_item.get("description", "") or "")[:200],
+            }
+        )
+        if len(out) >= MAX_OPTIONS:
+            break
+    return out
+
+
+def column(key: str, label: str, *, align: str = "left") -> dict[str, str]:
+    """A table column (``align``: left | right | center)."""
+
+    return {"key": key, "label": label, "align": align if align in {"left", "right", "center"} else "left"}
+
+
+def cell(text: object, *, sub: str = "", tone: str = "", url: str = "", strong: bool = False) -> dict[str, object]:
+    """A rich table cell: a second line (``sub``), a tone (ok | warn | error | off), an https link."""
+
+    if url and not url.startswith("https://"):
+        raise ValueError("table links must use https://")
+    return {
+        "text": "-" if text is None or text == "" else str(text),
+        "sub": sub,
+        "tone": tone,
+        "url": url,
+        "strong": strong,
+    }
+
+
+def table_row(
+    row_id: str,
+    cells: Mapping[str, object],
+    *,
+    actions: Sequence[Mapping[str, object]] = (),
+    tone: str = "",
+) -> dict[str, object]:
+    """A table row: ``cells`` maps column keys to text or :func:`cell`; ``actions`` are :func:`action` buttons."""
+
+    return {
+        "id": row_id,
+        "cells": {key: cell(value) if not isinstance(value, Mapping) else dict(value) for key, value in cells.items()},
+        "actions": [dict(item) for item in actions],
+        "tone": tone,
+    }
+
+
+def table(
+    columns: Sequence[Mapping[str, str]],
+    rows: Sequence[Mapping[str, object]],
+    *,
+    empty: str = "Nothing here yet",
+    title: str = "",
+) -> dict[str, object]:
+    """A table for a card's ``table``: scrolls sideways on narrow screens, ``empty`` shows when there are no rows."""
+
+    return {"title": title, "columns": [dict(c) for c in columns], "rows": [dict(r) for r in rows], "empty": empty}

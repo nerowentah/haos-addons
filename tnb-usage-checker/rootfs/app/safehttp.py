@@ -90,6 +90,25 @@ def fetch(  # noqa: PLR0913 - the parts of a request
         return int(response.status), read_limited(response, max_bytes)
 
 
+def open_url(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    timeout: float = 30.0,
+) -> http.client.HTTPResponse:
+    """The open answer of an https:// request, for callers that need its headers or stream it.
+
+    Use it as a context manager and read it with :func:`read_limited` (or line by line).
+    Raises like :func:`fetch`.
+    """
+
+    request = urllib.request.Request(require_https(url), data=body, method=method, headers=headers or {})  # noqa: S310 - https only, checked above
+    response: http.client.HTTPResponse = _opener().open(request, timeout=timeout)
+    return response
+
+
 def get(url: str, headers: dict[str, str] | None = None, *, timeout: float = 30.0) -> bytes:
     """The body of an https:// GET (see :func:`fetch` for what it raises)."""
 

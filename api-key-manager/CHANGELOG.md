@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- **Shared panel update:** the panel can now show forms with several fields, tables with per-row buttons, and type-ahead pickers (used by Grocery Price Tracker). Nothing changes in this app's panel.
+
 ## 0.1.7
 
 - **Image labels:** the maintainer is now given as the GitHub handle only, without an email address. No functional change.
