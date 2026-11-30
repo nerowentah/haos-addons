@@ -298,8 +298,8 @@ def state(app: App) -> dict[str, object]:
     view = View(app, prices, rates, app.config.display_currency)
     sections = [
         {"title": "Overview", "icon": "mdi:cart", "cards": _overview_cards(view, baskets, offers, vendors, by_vendor)},
+        {"title": "Price comparison", "icon": "mdi:format-list-checks", "cards": _matrix_cards(view, vendors)},
         {"title": "Cheapest to buy", "icon": "mdi:basket", "cards": _cheapest_cards(view, baskets)},
-        {"title": "Tracking list", "icon": "mdi:format-list-checks", "cards": _tracking_cards(view)},
         {
             "title": "Product URLs",
             "icon": "mdi:link-variant",
@@ -653,33 +653,82 @@ def _cheapest_cards(view: View, baskets: Sequence[compare.Basket]) -> list[dict[
     return [items_card, baskets_card, split_card]
 
 
-def _best_cell(view: View, entry: compare.ItemPrices, currency: str) -> dict[str, object]:
-    best = entry.best(currency)
-    if best is None:
-        return cell("-", tone="off")
-    target = entry.item.target_price
+def _matrix_cell(
+    view: View, row: compare.PriceRow | None, value: float | None, low: float | None, high: float | None
+) -> dict[str, object]:
+    """One store's cell: its price, where (online or the PriceCatcher area), tinted when cheapest or dearest."""
+
+    if row is None:
+        return cell("N/A", tone="off")
+    if not row.usable:
+        return cell(_money(row.currency, row.price), sub=row.note or "not current", tone="off")
+    fill = ""
+    if value is not None and low is not None and high is not None and high > low:
+        fill = "good" if value <= low else "bad" if value >= high else ""
     return cell(
-        _money(currency, best.price),
-        sub=_subs(best.store, _approx(view.rates, currency, best.price)),
-        tone="ok" if target and best.price <= target else "",
+        _money(row.currency, row.price),
+        sub=_subs(row.area if row.area != "online" else "", _approx(view.rates, row.currency, row.price)),
+        fill=fill,
+        flag="promo" if row.regular_price else "",
+        url=row.url if row.url.startswith("https://") else "",
     )
 
 
-def _tracking_cards(view: View) -> list[dict[str, object]]:
+def _matrix_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, object]]:
+    """The price comparison: one row per item, the cheapest first, then every store side by side."""
+
+    groups = compare.matrix_columns(view.prices, vendors)
+    display = view.display
     rows = []
+    latest = ""
     for entry in view.prices[:MAX_ROWS]:
         item = entry.item
+        shown = {g.group: compare.cheapest_in(entry, g.group) for g in groups}
+        values: dict[str, float] = {}
+        for group, row in shown.items():
+            if row is None or not row.usable:
+                continue
+            latest = max(latest, row.checked)
+            value = (
+                row.price
+                if row.currency == display
+                else (view.rates.convert(row.price, row.currency, display) if view.rates else None)
+            )
+            if value is not None:
+                values[group] = value
+        low = min(values.values()) if values else None
+        high = max(values.values()) if values else None
+        best = entry.best_anywhere(view.rates, display)
+        if best is None:
+            cheapest = cell("No price yet", tone="off")
+        else:
+            best_row, best_value = best
+            approx = best_row.currency != display
+            cheapest = cell(
+                f"{'≈ ' if approx else ''}{_money(display, best_value)}",
+                chip=best_row.group or best_row.store,
+                sub=_subs(
+                    best_row.area if best_row.area != "online" else "",
+                    _money(best_row.currency, best_row.price) if approx else "",
+                ),
+                fill="best",
+                strong=True,
+            )
+        cells: dict[str, object] = {
+            "item": cell(
+                item.name,
+                sub=_subs(item.size or item.brand, f"to buy {_qty(entry.need)}" if entry.need else ""),
+                strong=True,
+            ),
+            "cheapest": cheapest,
+        }
+        for index, store in enumerate(groups):
+            row = shown[store.group]
+            cells[f"s{index}"] = _matrix_cell(view, row, values.get(store.group), low, high)
         rows.append(
             table_row(
                 str(item.id),
-                {
-                    "item": cell(item.name, sub=" · ".join(x for x in (item.brand, item.size, item.category) if x)),
-                    "my": _best_cell(view, entry, CURRENCY["MY"]),
-                    "sg": _best_cell(view, entry, CURRENCY["SG"]),
-                    "anywhere": view.anywhere(entry),
-                    "prices": f"{sum(1 for r in entry.rows if r.usable)} / {len(entry.rows)}",
-                    "need": _qty(entry.need) if entry.need else "-",
-                },
+                cells,
                 actions=[
                     button("item.show", "Prices", {"id": str(item.id)}, icon="mdi:chart-bar"),
                     _add_urls_button(item),
@@ -710,30 +759,39 @@ def _tracking_cards(view: View) -> list[dict[str, object]]:
                 ],
             )
         )
-    display = SYMBOL.get(view.display, view.display)
+    columns = [
+        column("item", "Item", sticky=True),
+        column("cheapest", "Cheapest!", align="center", sticky=True, fill="best"),
+        *(
+            column(f"s{index}", g.group if g.online else f"{g.group} ¹", align="right")
+            for index, g in enumerate(groups)
+        ),
+    ]
+    note = f"Last updated: {_when(latest)}" if latest else ""
+    note = _subs(
+        note,
+        f"green = cheapest, red = dearest in each row (compared in {SYMBOL.get(display, display)}"
+        + (" with the day's exchange rate)" if view.rates else "; no exchange rate yet)"),
+        "¹ PriceCatcher shop prices" if any(not g.online for g in groups) else "",
+    )
     cards: list[dict[str, object]] = [
         {
             "id": "items",
             "wide": True,
-            "title": "Tracking list",
+            "title": "Price comparison",
             "icon": "mdi:format-list-checks",
-            "subtitle": "Cheapest usable price per country and anywhere; 'Prices' shows every vendor",
+            "subtitle": "Every tracked item at every store, the cheapest first; scroll sideways for more stores",
             "stats": [
                 stat("Items", len(view.prices)),
                 stat("To buy", sum(1 for p in view.prices if p.need > 0)),
+                stat("Stores", len(groups)),
                 stat("Without a price", sum(1 for p in view.prices if not any(r.usable for r in p.rows))),
             ],
             "table": table(
-                [
-                    column("item", "Item"),
-                    column("my", "Best RM", align="right"),
-                    column("sg", "Best S$", align="right"),
-                    column("anywhere", f"Anywhere ({display})", align="right"),
-                    column("prices", "Prices", align="right"),
-                    column("need", "To buy", align="right"),
-                ],
+                columns,
                 rows,
                 empty="Add the groceries you buy, then paste their store URLs or search the vendors.",
+                note=note,
             ),
             "actions": [
                 button(

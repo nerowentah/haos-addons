@@ -72,7 +72,7 @@ class PanelTest(unittest.TestCase):
         titles = [s["title"] for s in sections]
         self.assertEqual(
             titles,
-            ["Overview", "Cheapest to buy", "Tracking list", "Product URLs", "Home inventory", "Vendors & sources"],
+            ["Overview", "Price comparison", "Cheapest to buy", "Product URLs", "Home inventory", "Vendors & sources"],
         )
 
     def test_every_action_in_the_page_is_handled(self) -> None:
@@ -270,6 +270,38 @@ class PanelTest(unittest.TestCase):
         self.db.add_offer(shop.id, "https://shop.example.com/p")
         self.act("vendor.edit", id=str(shop.id), name="Shop", outlet="", country="SG", enabled=True)
         self.assertEqual(self.db.offers()[0].currency, "SGD")
+
+    def test_the_price_matrix_marks_the_cheapest_and_dearest(self) -> None:
+        item = self.db.add_item("Milk 1L", to_buy_qty=1)
+        vendors = {v.key: v for v in self.db.vendors()}
+        for key, url, price in (
+            ("jaya-grocer", "https://www.jayagrocer.com/products/milk", 7.49),
+            ("village-grocer", "https://www.bites.com.my/products/milk", 7.99),
+            ("cold-storage", "https://coldstorage.com.sg/product/milk", 2.10),
+        ):
+            offer = self.db.add_offer(vendors[key].id, url, item_id=item)
+            self.db.record_check(
+                offer,
+                status="ok",
+                reason="",
+                valid=True,
+                next_check=NOW.isoformat(),
+                price=price,
+                currency=vendors[key].currency,
+                at=NOW.isoformat(),
+            )
+        self.db.add_rate(Rate("2026-03-09", "SGD", "MYR", 3.2, "test"))
+        card = next(d for d in walk(self.state()) if d.get("id") == "items")
+        model = json.loads(json.dumps(card["table"]))
+        labels = {c["key"]: c["label"] for c in model["columns"]}
+        by_label = {labels[k]: v for k, v in model["rows"][0]["cells"].items()}
+        self.assertEqual(model["columns"][1]["fill"], "best")
+        self.assertTrue(model["columns"][0]["sticky"])
+        self.assertEqual((by_label["Cheapest!"]["text"], by_label["Cheapest!"]["chip"]), ("≈ RM 6.72", "Cold Storage"))
+        self.assertEqual((by_label["Cold Storage"]["fill"], by_label["Village Grocer"]["fill"]), ("good", "bad"))
+        self.assertEqual(by_label["Jaya Grocer"]["fill"], "")
+        self.assertEqual(by_label["FairPrice"]["text"], "N/A")
+        self.assertIn("Last updated", model["note"])
 
     def test_a_job_runs_only_once_at_a_time(self) -> None:
         self.act("run.due")

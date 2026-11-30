@@ -898,14 +898,42 @@ def clean_options(rows: Sequence[object]) -> list[dict[str, str]]:
     return out
 
 
-def column(key: str, label: str, *, align: str = "left") -> dict[str, str]:
-    """A table column (``align``: left | right | center)."""
-
-    return {"key": key, "label": label, "align": align if align in {"left", "right", "center"} else "left"}
+CELL_FILLS = ("best", "good", "bad")
 
 
-def cell(text: object, *, sub: str = "", tone: str = "", url: str = "", strong: bool = False) -> dict[str, object]:
-    """A rich table cell: a second line (``sub``), a tone (ok | warn | error | off), an https link."""
+def column(key: str, label: str, *, align: str = "left", sticky: bool = False, fill: str = "") -> dict[str, object]:
+    """A table column (``align``: left | right | center).
+
+    ``sticky`` columns stay in place while the rest of a wide table scrolls sideways (put them first);
+    ``fill="best"`` paints the whole column, header included, as the highlighted one (a price matrix's
+    "cheapest" column).
+    """
+
+    return {
+        "key": key,
+        "label": label,
+        "align": align if align in {"left", "right", "center"} else "left",
+        "sticky": sticky,
+        "fill": fill if fill in CELL_FILLS else "",
+    }
+
+
+def cell(  # noqa: PLR0913 - view-model fields
+    text: object,
+    *,
+    sub: str = "",
+    tone: str = "",
+    url: str = "",
+    strong: bool = False,
+    fill: str = "",
+    chip: str = "",
+    flag: str = "",
+) -> dict[str, object]:
+    """A rich table cell: a second line (``sub``), a tone (ok | warn | error | off), an https link.
+
+    ``fill`` tints the cell's background (best | good | bad: the cheapest and dearest of a row in a price
+    matrix), ``chip`` is a small label under the text (the store) and ``flag`` a tag in the cell's corner.
+    """
 
     if url and not url.startswith("https://"):
         raise ValueError("table links must use https://")
@@ -915,6 +943,9 @@ def cell(text: object, *, sub: str = "", tone: str = "", url: str = "", strong: 
         "tone": tone,
         "url": url,
         "strong": strong,
+        "fill": fill if fill in CELL_FILLS else "",
+        "chip": chip[:40],
+        "flag": flag[:12],
     }
 
 
@@ -936,12 +967,20 @@ def table_row(
 
 
 def table(
-    columns: Sequence[Mapping[str, str]],
+    columns: Sequence[Mapping[str, object]],
     rows: Sequence[Mapping[str, object]],
     *,
     empty: str = "Nothing here yet",
     title: str = "",
+    note: str = "",
 ) -> dict[str, object]:
-    """A table for a card's ``table``: scrolls sideways on narrow screens, ``empty`` shows when there are no rows."""
+    """A table for a card's ``table``: scrolls sideways on narrow screens, ``empty`` shows when there are no rows,
+    ``note`` is a small line under it (such as when the figures were last updated)."""
 
-    return {"title": title, "columns": [dict(c) for c in columns], "rows": [dict(r) for r in rows], "empty": empty}
+    return {
+        "title": title,
+        "columns": [dict(c) for c in columns],
+        "rows": [dict(r) for r in rows],
+        "empty": empty,
+        "note": note,
+    }

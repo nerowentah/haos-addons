@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- **Price comparison matrix**, laid out like a price-comparison site: one row per item, a green **Cheapest!** column (price, store and area) and then every store side by side. In each row the cheapest store is tinted green and the dearest red (compared in your display currency with the day's exchange rate). **N/A** marks a store without that item, and **promo** marks a promotion price. The item and cheapest columns stay in place while the stores scroll sideways, and the table ends with when it was last updated.
+- **PriceCatcher shops of a chain share a column** with that chain's online store (Lotus's, AEON, Jaya Grocer, Village Grocer). The cheapest shop's area is shown under the price, and other chains get columns of their own.
+- **Price comparison** is now the second section, right after the overview; it replaces the tracking-list table and keeps its row buttons.
+- Tables no longer make the page wider than a phone screen.
+
 ## 0.3.0
 
 - **Prices are in the currency of the store's country.** Jaya Grocer showed S$ because the panel guessed the currency from the address. Prices already kept are corrected when the app updates. A custom vendor's country can be set with **Edit**.
