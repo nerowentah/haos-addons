@@ -412,6 +412,17 @@ function renderAction(item) {
   return button;
 }
 
+function cellClass(column, c) {
+  const parts = [`align-${column.align || "left"}`];
+  if (c.tone) parts.push(`tone-${c.tone}`);
+  if (c.strong) parts.push("strong");
+  if (column.sticky) parts.push("sticky");
+  if (column.fill) parts.push(`col-${column.fill}`);
+  if (c.fill) parts.push(`fill-${c.fill}`);
+  if (c.flag) parts.push("flagged");
+  return parts.join(" ");
+}
+
 function renderCell(value, column) {
   const c = value && typeof value === "object" ? value : { text: value === undefined || value === null || value === "" ? "-" : String(value) };
   const text =
@@ -420,10 +431,30 @@ function renderCell(value, column) {
       : h("span", {}, c.text);
   return h(
     "td",
-    { class: `align-${column.align || "left"}${c.tone ? ` tone-${c.tone}` : ""}${c.strong ? " strong" : ""}`, "data-label": column.label },
+    { class: cellClass(column, c), "data-label": column.label },
+    c.flag && h("span", { class: "cell-flag" }, c.flag),
     text,
+    c.chip && h("div", { class: "cell-chip" }, c.chip),
     c.sub && h("div", { class: "cell-sub" }, c.sub),
   );
+}
+
+function layoutSticky(tableEl) {
+  // Sticky columns stay put while the rest scrolls sideways: each one starts where the previous ends.
+  const head = tableEl.tHead && tableEl.tHead.rows[0];
+  if (!head) return;
+  let left = 0;
+  const offsets = [];
+  for (const th of head.cells) {
+    if (!th.classList.contains("sticky")) break;
+    offsets.push(left);
+    left += th.getBoundingClientRect().width;
+  }
+  for (const row of tableEl.rows) {
+    offsets.forEach((offset, index) => {
+      if (row.cells[index]) row.cells[index].style.left = `${offset}px`;
+    });
+  }
 }
 
 function renderTable(table) {
@@ -433,31 +464,31 @@ function renderTable(table) {
   if (rows.length === 0) {
     return h("div", { class: "table-block" }, table.title && h("div", { class: "table-title" }, table.title), h("div", { class: "empty" }, table.empty || "Nothing here yet"));
   }
+  const headClass = (c) => [`align-${c.align || "left"}`, c.sticky && "sticky", c.fill && `col-${c.fill}`].filter(Boolean).join(" ");
+  const tableEl = h(
+    "table",
+    { class: `table${columns.some((c) => c.sticky) ? " has-sticky" : ""}` },
+    h("thead", {}, h("tr", {}, columns.map((c) => h("th", { class: headClass(c), scope: "col" }, c.label)), hasActions && h("th", { class: "align-right" }, h("span", { class: "sr-only" }, "Actions")))),
+    h(
+      "tbody",
+      {},
+      rows.map((r) =>
+        h(
+          "tr",
+          { class: r.tone ? `tone-${r.tone}` : null },
+          columns.map((c) => renderCell((r.cells || {})[c.key], c)),
+          hasActions && h("td", { class: "row-actions align-right" }, (r.actions || []).map((a) => renderAction({ ...a, compact: true }))),
+        ),
+      ),
+    ),
+  );
+  if (columns.some((c) => c.sticky)) requestAnimationFrame(() => layoutSticky(tableEl));
   return h(
     "div",
     { class: "table-block" },
     table.title && h("div", { class: "table-title" }, table.title),
-    h(
-      "div",
-      { class: "table-wrap" },
-      h(
-        "table",
-        { class: "table" },
-        h("thead", {}, h("tr", {}, columns.map((c) => h("th", { class: `align-${c.align || "left"}`, scope: "col" }, c.label)), hasActions && h("th", { class: "align-right" }, h("span", { class: "sr-only" }, "Actions")))),
-        h(
-          "tbody",
-          {},
-          rows.map((r) =>
-            h(
-              "tr",
-              { class: r.tone ? `tone-${r.tone}` : null },
-              columns.map((c) => renderCell((r.cells || {})[c.key], c)),
-              hasActions && h("td", { class: "row-actions align-right" }, (r.actions || []).map((a) => renderAction({ ...a, compact: true }))),
-            ),
-          ),
-        ),
-      ),
-    ),
+    h("div", { class: "table-wrap" }, tableEl),
+    table.note && h("div", { class: "table-note" }, table.note),
   );
 }
 

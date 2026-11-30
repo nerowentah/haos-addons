@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- **Shared panel update:** tables can now show price-matrix cells, columns that stay put while you scroll sideways, and a note line. A table no longer makes the page wider than a phone screen.
+
 ## 0.1.2
 
 - **Shared panel update:** multi-line text boxes in panel forms now keep their line breaks. Nothing changes in this app's panel.

@@ -19,6 +19,9 @@ from db import CURRENCY, InventoryRow, Item, Offer, PcPrice, Vendor
 from fx import Rates
 
 PC_STALE_DAYS = 14
+MAX_PC_COLUMNS = 10
+# an online vendor and the PriceCatcher shops of the same chain share one column in the price matrix
+VENDOR_CHAIN = {"lotuss": "Lotus's", "aeon": "AEON", "jaya-grocer": "Jaya Grocer", "village-grocer": "Village Grocer"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +42,8 @@ class PriceRow:
     usable: bool
     note: str = ""
     offer_id: int | None = None
+    group: str = ""  # the matrix column: the chain (online vendor and PriceCatcher shops together)
+    area: str = ""  # where: "online" or the PriceCatcher district
 
     @property
     def rank_key(self) -> tuple[float, float]:
@@ -154,6 +159,8 @@ def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -
         usable=usable,
         note=note,
         offer_id=offer.id,
+        group=VENDOR_CHAIN.get(vendor.key, vendor.name),
+        area="online",
     )
 
 
@@ -179,6 +186,8 @@ def pc_row(price: PcPrice, today: dt.date) -> PriceRow:
         checked=price.day,
         usable=usable,
         note="" if usable else "stale",
+        group=price.chain or price.premise,
+        area=price.district or price.premise,
     )
 
 
@@ -267,3 +276,42 @@ def anywhere_total(prices: Sequence[ItemPrices], rates: Rates | None, display: s
         counted += 1
         total += best[1] * entry.need
     return round(total, 2), counted
+
+
+@dataclass(frozen=True, slots=True)
+class MatrixColumn:
+    """One store column of the price matrix: a chain, with the currency of its country."""
+
+    group: str
+    currency: str
+    online: bool
+
+
+def matrix_columns(prices: Sequence[ItemPrices], vendors: Sequence[Vendor]) -> list[MatrixColumn]:
+    """The store columns: every enabled vendor (Malaysia first), then the PriceCatcher chains that have the
+    most of the items (an online vendor and its chain's shops share a column)."""
+
+    columns: list[MatrixColumn] = []
+    seen: set[str] = set()
+    for vendor in sorted((v for v in vendors if v.enabled), key=lambda v: (v.country != "MY", not v.preset, v.name)):
+        group = VENDOR_CHAIN.get(vendor.key, vendor.name)
+        if group not in seen:
+            seen.add(group)
+            columns.append(MatrixColumn(group, vendor.currency, online=True))
+    covered: dict[str, int] = {}
+    for entry in prices:
+        for group in {r.group for r in entry.rows if r.kind == "pricecatcher" and r.group not in seen}:
+            covered[group] = covered.get(group, 0) + 1
+    for group, _count in sorted(covered.items(), key=lambda pair: (-pair[1], pair[0]))[:MAX_PC_COLUMNS]:
+        columns.append(MatrixColumn(group, CURRENCY["MY"], online=False))
+    return columns
+
+
+def cheapest_in(entry: ItemPrices, group: str) -> PriceRow | None:
+    """The row to show in one matrix cell: the cheapest usable price of that chain, else its latest unusable one."""
+
+    rows = [r for r in entry.rows if r.group == group]
+    usable = [r for r in rows if r.usable]
+    if usable:
+        return min(usable, key=lambda r: r.rank_key)
+    return rows[0] if rows else None

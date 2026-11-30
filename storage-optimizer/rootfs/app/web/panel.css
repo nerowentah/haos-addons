@@ -603,6 +603,7 @@ details.toggles > summary:focus-visible {
 }
 
 .table-wrap {
+  position: relative; /* clips absolutely placed bits (screen-reader labels, flags) inside the scroll area */
   overflow-x: auto;
   margin: 0 -16px;
   padding: 0 16px;
@@ -673,6 +674,96 @@ details.toggles > summary:focus-visible {
 .table tr.tone-off td,
 .table .tone-off {
   color: var(--text2);
+}
+
+/* Price matrix extras: tinted cells, a highlighted column, a store chip, a corner flag, sticky columns. */
+.table td.fill-good {
+  background: color-mix(in srgb, var(--success) 22%, transparent);
+  color: var(--success);
+}
+
+.table td.fill-bad {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+  color: var(--error);
+}
+
+.table td[class*="fill-"] a,
+.table td.col-best a {
+  color: inherit;
+}
+
+.table th.col-best,
+.table td.col-best,
+.table td.fill-best {
+  background: var(--success);
+  color: #fff;
+  text-align: center;
+}
+
+.table th.col-best {
+  font-weight: 700;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.table td.col-best .cell-sub,
+.table td.fill-best .cell-sub {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.table td.col-best {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.cell-chip {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--card);
+  color: var(--success);
+  white-space: nowrap;
+}
+
+.table td.flagged {
+  position: relative;
+  padding-top: 15px;
+}
+
+.cell-flag {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 4px;
+  border-radius: 0 0 0 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-transform: uppercase;
+  background: var(--warning);
+  color: #fff;
+}
+
+.table.has-sticky th.sticky,
+.table.has-sticky td.sticky {
+  position: sticky;
+  z-index: 1;
+}
+
+.table.has-sticky th.sticky:not(.col-best),
+.table.has-sticky td.sticky:not(.col-best) {
+  background: var(--card);
+}
+
+.table-note {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text2);
+  text-align: right;
 }
 
 .cell-sub {

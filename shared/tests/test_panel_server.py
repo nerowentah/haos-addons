@@ -336,6 +336,14 @@ class ViewModelHelpersTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             webui.field("a", "A", "search")
 
+    def test_price_matrix_cells_and_columns(self) -> None:
+        best = webui.cell("RM 4.95", fill="best", chip="Example store", flag="promo")
+        self.assertEqual((best["fill"], best["chip"], best["flag"]), ("best", "Example store", "promo"))
+        self.assertEqual(webui.cell("x", fill="purple")["fill"], "")
+        col = webui.column("item", "Item", sticky=True, fill="best")
+        self.assertEqual((col["sticky"], col["fill"]), (True, "best"))
+        self.assertEqual(webui.table([col], [], note="Last updated today")["note"], "Last updated today")
+
     def test_tables_wrap_plain_cells_and_refuse_unsafe_links(self) -> None:
         row = webui.table_row("1", {"name": "Milk", "price": webui.cell("RM 1", tone="ok")})
         self.assertEqual(row["cells"], {"name": webui.cell("Milk"), "price": webui.cell("RM 1", tone="ok")})
