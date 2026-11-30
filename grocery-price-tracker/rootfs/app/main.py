@@ -17,10 +17,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
+import fx
 import net
 import panel
 import redact
-from checker import Checker, CheckResult
+from checker import Checker
 from config import Config, ConfigError, apply_log_level, load_config, load_options
 from db import Database, DatabaseError
 from pricecatcher import PriceCatcher, PriceCatcherError
@@ -56,19 +57,19 @@ PHONE_CHECK_SECONDS = 300
 DUE_CHECK_SECONDS = 600
 STORE_SAVE_SECONDS = 60
 SHOWN_PROBLEMS = 3
-RESULT_KEEP_SECONDS = 600  # a custom-URL result or search stays on the page this long
+RESULT_KEEP_SECONDS = 600  # search results stay on the page this long
 WEB_DIR = Path(__file__).resolve().parent / "web"
 NOTIFICATION_ID = "grocery_price_tracker"
-JOB_ERRORS = (net.NetError, PriceCatcherError, DatabaseError, VendorError, SupervisorError, OSError, ValueError)
-
-
-@dataclass(slots=True)
-class UrlResult:
-    """The last "Check a custom URL" answer, kept for the page."""
-
-    url: str
-    result: CheckResult
-    at: float
+JOB_ERRORS = (
+    net.NetError,
+    fx.FxError,
+    PriceCatcherError,
+    DatabaseError,
+    VendorError,
+    SupervisorError,
+    OSError,
+    ValueError,
+)
 
 
 @dataclass(slots=True)
@@ -119,9 +120,9 @@ class App:
         self.jobs: queue.Queue[tuple[str, Callable[[], str | None]]] = queue.Queue()
         self.busy: str | None = None
         self.last_job: tuple[str, str] | None = None
-        self.url_result: UrlResult | None = None
         self.search_result: SearchResult | None = None
         self.selected_item: int | None = None
+        self.selected_from = "items"  # the section that shows the selected item's prices
         self.next_options_check = time.monotonic() + OPTIONS_CHECK_SECONDS
         self.next_phone_check = 0.0
         self.next_due_check = time.monotonic() + 30
@@ -282,11 +283,21 @@ class App:
         self.db.prune_history(cutoff)
         return result.message
 
-    def job_check_url(self, url: str) -> str:
-        result = self.checker.check_url(url)
-        with self.lock:
-            self.url_result = UrlResult(url, result, time.monotonic())
-        return f"Checked {url}: {'price found' if result.ok else result.status.replace('_', ' ')}"
+    def job_fx(self) -> str:
+        run = self.db.start_run("fx")
+        try:
+            message = fx.update(self.db, self.client, self.clock().astimezone().date())
+        except fx.FxError as err:
+            self.db.finish_run(run, ok=False, message=str(err))
+            raise
+        self.db.finish_run(run, ok=True, checked=1, message=message)
+        self.store.data["fx_day"] = self.clock().astimezone().date().isoformat()
+        self.store.dirty = True
+        return message
+
+    @property
+    def rates(self) -> fx.Rates | None:
+        return fx.current(self.db)
 
     def job_search(self, query: str) -> str:
         found = [(v.id, v.name, products, error) for v, products, error in self.checker.search_all(query)]
@@ -363,9 +374,10 @@ class App:
         if self.config.pricecatcher and self._daily_due("pricecatcher_day", self.config.pricecatcher_hour):
             self.store.data["pricecatcher_day"] = self.clock().astimezone().date().isoformat()
             self._try_enqueue("PriceCatcher import", self.job_pricecatcher)
+        if self.config.fx and self._daily_due("fx_day", 0 if self.db.latest_rate() is None else self.config.fx_hour):
+            self.store.data["fx_day"] = self.clock().astimezone().date().isoformat()
+            self._try_enqueue("Exchange rate", self.job_fx)
         with self.lock:
-            if self.url_result and now - self.url_result.at > RESULT_KEEP_SECONDS:
-                self.url_result = None
             if self.search_result and now - self.search_result.at > RESULT_KEEP_SECONDS:
                 self.search_result = None
 

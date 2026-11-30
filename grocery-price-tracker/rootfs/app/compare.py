@@ -1,7 +1,9 @@
 """The cheapest view: every item's price at every vendor, the cheapest store per item, and basket totals.
 
-Prices are only compared within one currency (RM with RM, S$ with S$; no
-exchange rates). An offer counts when its last check worked, it is not out of
+Prices are ranked within one currency (RM with RM, S$ with S$). With the
+daily exchange rate (``fx.Rates``) the cheapest *anywhere* is worked out too,
+after converting to one display currency; that view is marked approximate. An
+offer counts when its last check worked, it is not out of
 stock and it was read within twice the parse interval; older ones are shown
 as stale but never ranked.
 """
@@ -14,6 +16,7 @@ from dataclasses import dataclass, field
 
 import units
 from db import CURRENCY, InventoryRow, Item, Offer, PcPrice, Vendor
+from fx import Rates
 
 PC_STALE_DAYS = 14
 
@@ -59,6 +62,27 @@ class ItemPrices:
     @property
     def currencies(self) -> list[str]:
         return sorted({r.currency for r in self.rows})
+
+    def best_anywhere(self, rates: Rates | None, display: str) -> tuple[PriceRow, float] | None:
+        """The cheapest usable price in either country, converted to ``display``; (row, converted price)."""
+
+        found: list[tuple[float, PriceRow]] = []
+        for row in self.rows:
+            if not row.usable:
+                continue
+            value = (
+                row.price
+                if row.currency == display
+                else rates.convert(row.price, row.currency, display)
+                if rates
+                else None
+            )
+            if value is not None:
+                found.append((value, row))
+        if not found:
+            return None
+        value, row = min(found, key=lambda pair: (pair[0], pair[1].rank_key))
+        return row, round(value, 2)
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,3 +251,19 @@ def baskets(prices: Sequence[ItemPrices]) -> list[Basket]:
         single.sort(key=lambda s: (-s.covered, s.total))
         result.append(Basket(currency, counted, round(split_total, 2), split, tuple(single)))
     return result
+
+
+def anywhere_total(prices: Sequence[ItemPrices], rates: Rates | None, display: str) -> tuple[float, int]:
+    """Buy every to-buy item wherever it is cheapest in either country: (total in ``display``, items priced)."""
+
+    total = 0.0
+    counted = 0
+    for entry in prices:
+        if entry.need <= 0:
+            continue
+        best = entry.best_anywhere(rates, display)
+        if best is None:
+            continue
+        counted += 1
+        total += best[1] * entry.need
+    return round(total, 2), counted

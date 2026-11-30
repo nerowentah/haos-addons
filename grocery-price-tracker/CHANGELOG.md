@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- **Prices are in the currency of the store's country.** Jaya Grocer showed S$ because the panel guessed the currency from the address. Prices already kept are corrected when the app updates. A custom vendor's country can be set with **Edit**.
+- **Daily exchange rate** (SGD/MYR): ExchangeRate-API's aggregated market rate, with the ECB and Bank Negara Malaysia as fallbacks. Every price shows its converted value (≈), and **Cheapest anywhere** compares both countries in the currency you choose (`display_currency`). New options: `fx`, `fx_hour`, `display_currency`.
+- **Home inventory takes store URLs** for things you buy again and again: paste them in the row's form or with **Add store URLs**. The row then shows where it is cheapest now, and **Prices** opens every store's price.
+- **Add product URL works for any shop:** an unknown shop becomes a custom vendor. **Check a product URL** is removed.
+- **One layout for every section**, like the home inventory: a wide card, buttons in its header, figures, one table with row buttons, and a notice line.
+
 ## 0.2.0
 
 - **Venus Beauty (Singapore)** is a built-in vendor, with search. It is read from the Magento price boxes on its search and product pages: price, the price before a promotion, and stock.

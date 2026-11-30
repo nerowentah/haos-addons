@@ -115,6 +115,27 @@ class MigrationTest(unittest.TestCase):
             finally:
                 upgraded.close()
 
+    def test_version_3_puts_every_price_in_its_stores_currency(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prices.db"
+            conn = sqlite3.connect(path)
+            conn.executescript(f"BEGIN; {db_mod._SCHEMA_V1} PRAGMA user_version = 1; COMMIT;")
+            conn.execute(
+                "INSERT INTO vendors (key, name, country, currency, adapter, base_url)"
+                " VALUES ('jaya', 'Jaya', 'MY', 'MYR', 'shopify', 'https://jaya.example')"
+            )
+            conn.execute(
+                "INSERT INTO offers (vendor_id, url, price, currency) VALUES (1, 'https://jaya.example/p', 7.49, 'SGD')"
+            )
+            conn.commit()
+            conn.close()
+            upgraded = db_mod.Database(path)
+            try:
+                self.assertEqual(upgraded.offers()[0].currency, "MYR")
+                self.assertIsNone(upgraded.latest_rate())
+            finally:
+                upgraded.close()
+
 
 class CompareTest(unittest.TestCase):
     def setUp(self) -> None:

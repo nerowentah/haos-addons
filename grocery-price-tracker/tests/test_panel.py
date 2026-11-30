@@ -14,7 +14,7 @@ import config
 import main
 import store
 import webui
-from checker import CheckResult
+from db import Rate
 from helpers import NOW, STORED, FakeSupervisor, FakeTransport, fixture, memory_db, polite
 from structured import ProductData
 
@@ -128,7 +128,7 @@ class PanelTest(unittest.TestCase):
             ("item.add", {"name": "x", "target_price": "cheap"}),
             ("item.edit", {"id": "../1", "name": "x"}),
             ("offer.add", {"url": "http://shop.example/p"}),
-            ("offer.add", {"url": "https://not-a-vendor.example/p"}),
+            ("inv.urls", {"id": "1", "urls": "https://ok.example/p"}),
             ("inv.add", {"name": "Eggs", "qty": "-1"}),
             ("inv.add", {"name": "Eggs", "qty": "1", "expiry": "tomorrow"}),
             ("area.add", {"area": "Atlantis|"}),
@@ -146,28 +146,11 @@ class PanelTest(unittest.TestCase):
         self.run_jobs()
         offer = self.db.offers()[0]
         self.assertEqual((offer.price, offer.valid, offer.currency), (17.2, True, "SGD"))
-        cheapest = [d for d in walk(self.state()) if d.get("id") == "basket-SGD"]
-        self.assertEqual(len(cheapest), 1)
+        stores = next(d for d in walk(self.state()) if d.get("id") == "baskets")
+        rows = json.loads(json.dumps(stores["table"]))["rows"]
+        self.assertEqual(rows[0]["cells"]["store"]["text"], "FairPrice")
         self.act("offer.delete", id=str(offer.id))
         self.assertEqual(self.db.offers(), [])
-
-    def test_custom_url_check_then_save(self) -> None:
-        url = "https://shop.example.com/p/tea"
-        self.transport.add(url, '<meta property="product:price:amount" content="4.20"><title>Tea 20s</title>')
-        self.act("url.check", url=url)
-        self.run_jobs()
-        assert self.app.url_result is not None
-        self.assertTrue(self.app.url_result.result.ok)
-        badges = [d for d in walk(self.state()) if d.get("id") == "custom-url"]
-        self.assertEqual(badges[0]["badge"], webui.badge("Price found", "ok"))
-        self.act("url.save", url=url)
-        self.assertEqual(self.db.offers()[0].price, 4.2)
-        self.assertIsNone(self.app.url_result)
-
-    def test_saving_needs_a_fresh_check(self) -> None:
-        self.app.url_result = main.UrlResult("https://a.example/p", CheckResult("ok", "", ProductData(price=1.0)), 0)
-        with self.assertRaises(webui.PanelError):
-            self.act("url.save", url="https://b.example/p")
 
     def test_inventory_crud_and_restock(self) -> None:
         self.act("item.add", name="Eggs")
@@ -227,6 +210,66 @@ class PanelTest(unittest.TestCase):
         self.act("item.add", name="Fresh milk", brand="Example")
         self.assertEqual(self.app.panel_options("items", "milk")[0]["label"], "Fresh milk")
         self.assertEqual(self.app.panel_options("nope", "x"), [])
+
+    def test_inventory_rows_take_store_urls(self) -> None:
+        jaya = "https://www.jayagrocer.com/products/kirei-kirei-250ml"
+        venus = "https://www.venusbeauty.com.sg/kirei-kirei-handwash-250ml-blooming-floral.html"
+        self.transport.add(venus, fixture("magento_product.html"))
+        self.transport.add(
+            "https://www.jayagrocer.com/search/suggest.json",
+            json.dumps({"resources": {"results": {"products": []}}}),
+        )
+        self.transport.add(
+            jaya + ".js",
+            json.dumps({"id": 1, "title": "Kirei Kirei 250ml", "variants": [{"price": 990, "available": True}]}),
+        )
+        self.act("inv.add", name="Kirei Kirei hand soap", qty="1", location="Bathroom", urls=f"{jaya}\n{venus}")
+        self.run_jobs()
+        row = self.db.inventory()[0]
+        assert row.item_id is not None
+        offers = self.db.offers(item_id=row.item_id)
+        self.assertEqual(sorted((o.currency, o.price) for o in offers), [("MYR", 9.9), ("SGD", 2.85)])
+        self.db.add_rate(Rate("2026-03-09", "SGD", "MYR", 3.2, "test"))
+        card = next(d for d in walk(self.state()) if d.get("id") == "inventory")
+        cells = json.loads(json.dumps(card["table"]))["rows"][0]["cells"]
+        self.assertEqual(cells["cheapest"]["text"], "≈ RM 9.12")  # S$ 2.85 x 3.2 is cheaper than RM 9.90
+        self.assertEqual(cells["links"]["text"], "2 / 2")
+        # more pages for the same row go to the same item
+        self.act("inv.urls", id=str(row.id), urls=jaya + "-refill")
+        self.assertEqual(self.app.jobs.qsize(), 1)
+        self.act("inv.prices", id=str(row.id))
+        self.assertTrue(any(d.get("id") == f"item-{row.item_id}" for d in walk(self.state())))
+
+    def test_search_results_take_the_stores_currency(self) -> None:
+        jaya = next(v for v in self.db.vendors() if v.key == "jaya-grocer")
+        self.app.search_result = main.SearchResult(
+            "milk",
+            [
+                (
+                    jaya.id,
+                    jaya.name,
+                    [ProductData(title="Milk", price=7.49, url="https://www.jayagrocer.com/products/milk")],
+                    "",
+                )
+            ],
+            0,
+        )
+        card = next(d for d in walk(self.state()) if d.get("id") == "search")
+        cells = json.loads(json.dumps(card["table"]))["rows"][0]["cells"]
+        self.assertEqual(cells["price"]["text"], "RM 7.49")
+
+    def test_the_exchange_rate_converts_both_ways(self) -> None:
+        self.db.add_rate(Rate("2026-03-09", "SGD", "MYR", 3.2, "test"))
+        card = next(d for d in walk(self.state()) if d.get("id") == "fx")
+        stats = {s["label"]: s["value"] for s in card["stats"]}  # type: ignore[attr-defined]
+        self.assertEqual((stats["1 S$"], stats["RM 1"]), ("RM 3.2000", "S$ 0.3125"))
+
+    def test_a_custom_vendor_can_change_country(self) -> None:
+        self.act("vendor.add", name="Shop", url="https://shop.example.com", country="MY", adapter="productpage")
+        shop = next(v for v in self.db.vendors() if v.name == "Shop")
+        self.db.add_offer(shop.id, "https://shop.example.com/p")
+        self.act("vendor.edit", id=str(shop.id), name="Shop", outlet="", country="SG", enabled=True)
+        self.assertEqual(self.db.offers()[0].currency, "SGD")
 
     def test_a_job_runs_only_once_at_a_time(self) -> None:
         self.act("run.due")

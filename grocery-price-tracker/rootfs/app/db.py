@@ -21,7 +21,7 @@ from pathlib import Path
 
 from config import DATA_DB, SHARE_DB
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 COUNTRIES = ("MY", "SG")
 CURRENCY = {"MY": "MYR", "SG": "SGD"}
 SYMBOL = {"MYR": "RM", "SGD": "S$"}
@@ -148,6 +148,19 @@ CREATE TABLE runs (
 );
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+_SCHEMA_V3 = """
+CREATE TABLE fx_rates (
+  day TEXT NOT NULL,
+  base TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  rate REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  fetched TEXT NOT NULL,
+  PRIMARY KEY (day, base, quote)
+);
+UPDATE offers SET currency = (SELECT v.currency FROM vendors v WHERE v.id = offers.vendor_id)
+  WHERE EXISTS (SELECT 1 FROM vendors v WHERE v.id = offers.vendor_id AND v.currency != offers.currency);
+"""
 
 
 def now_iso() -> str:
@@ -239,6 +252,17 @@ class Area:
     @property
     def label(self) -> str:
         return f"{self.district}, {self.state}" if self.district else f"{self.state} (whole state)"
+
+
+@dataclass(frozen=True, slots=True)
+class Rate:
+    """One day's exchange rate: 1 ``base`` = ``rate`` ``quote``."""
+
+    day: str
+    base: str
+    quote: str
+    rate: float
+    source: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -430,6 +454,9 @@ class Database:
             self._conn.executescript(
                 "BEGIN; ALTER TABLE offers ADD COLUMN manual INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 2; COMMIT;"
             )
+        if version < 3:  # noqa: PLR2004 - schema version
+            # fx_rates: the daily exchange rate; prices take the currency of their store's country.
+            self._conn.executescript(f"BEGIN; {_SCHEMA_V3} PRAGMA user_version = 3; COMMIT;")
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -508,6 +535,21 @@ class Database:
             conn.execute(
                 "UPDATE vendors SET name = ?, outlet = ?, postcode = ?, enabled = ? WHERE id = ?",
                 (name, outlet, postcode, int(enabled), vendor_id),
+            )
+
+    def set_vendor_country(self, vendor_id: int, country: str) -> None:
+        """A custom vendor's country; its prices (and those already kept) take that country's currency."""
+
+        if country not in CURRENCY:
+            raise DatabaseError("Unknown country")
+        with self.tx() as conn:
+            conn.execute(
+                "UPDATE vendors SET country = ?, currency = ? WHERE id = ? AND preset = 0",
+                (country, CURRENCY[country], vendor_id),
+            )
+            conn.execute(
+                "UPDATE offers SET currency = (SELECT currency FROM vendors WHERE id = ?) WHERE vendor_id = ?",
+                (vendor_id, vendor_id),
             )
 
     def set_vendor_enabled(self, vendor_id: int, enabled: bool) -> None:
@@ -841,6 +883,10 @@ class Database:
                 "UPDATE inventory SET qty = MAX(qty + ?, 0), updated = ? WHERE id = ?", (delta, now_iso(), row_id)
             )
 
+    def link_inventory(self, row_id: int, item_id: int) -> None:
+        with self.tx() as conn:
+            conn.execute("UPDATE inventory SET item_id = ? WHERE id = ?", (item_id, row_id))
+
     def delete_inventory(self, row_id: int) -> None:
         with self.tx() as conn:
             conn.execute("DELETE FROM inventory WHERE id = ?", (row_id,))
@@ -997,19 +1043,49 @@ class Database:
 
     def last_run(self, kind: str) -> Run | None:
         row = self._one("SELECT * FROM runs WHERE kind = ? AND finished IS NOT NULL ORDER BY id DESC LIMIT 1", (kind,))
-        if row is None:
-            return None
-        return Run(
-            id=row["id"],
-            kind=row["kind"],
-            started=row["started"],
-            finished=row["finished"],
-            ok=_bool(row["ok"]),
-            checked=row["checked"],
-            changed=row["changed"],
-            errors=row["errors"],
-            message=row["message"],
+        return None if row is None else _run(row)
+
+    def recent_runs(self, limit: int = 10) -> list[Run]:
+        return [_run(r) for r in self._rows("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
+
+    # -- exchange rates ---------------------------------------------------------------------------------------
+    def add_rate(self, rate: Rate) -> None:
+        with self.tx() as conn:
+            conn.execute(
+                "INSERT INTO fx_rates (day, base, quote, rate, source, fetched) VALUES (?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(day, base, quote) DO UPDATE SET rate = excluded.rate, source = excluded.source,"
+                " fetched = excluded.fetched",
+                (rate.day, rate.base, rate.quote, rate.rate, rate.source, now_iso()),
+            )
+
+    def latest_rate(self, base: str = "SGD", quote: str = "MYR") -> Rate | None:
+        row = self._one("SELECT * FROM fx_rates WHERE base = ? AND quote = ? ORDER BY day DESC LIMIT 1", (base, quote))
+        return None if row is None else Rate(row["day"], row["base"], row["quote"], row["rate"], row["source"])
+
+    def rates(self, since_day: str, base: str = "SGD", quote: str = "MYR") -> list[tuple[str, float]]:
+        rows = self._rows(
+            "SELECT day, rate FROM fx_rates WHERE base = ? AND quote = ? AND day >= ? ORDER BY day",
+            (base, quote, since_day),
         )
+        return [(str(r["day"]), float(r["rate"])) for r in rows]
+
+    def prune_rates(self, before_day: str) -> None:
+        with self.tx() as conn:
+            conn.execute("DELETE FROM fx_rates WHERE day < ?", (before_day,))
+
+
+def _run(row: sqlite3.Row) -> Run:
+    return Run(
+        id=row["id"],
+        kind=row["kind"],
+        started=row["started"],
+        finished=row["finished"],
+        ok=_bool(row["ok"]),
+        checked=row["checked"],
+        changed=row["changed"],
+        errors=row["errors"],
+        message=row["message"],
+    )
 
 
 def _checkpoint_main(argv: list[str]) -> int:

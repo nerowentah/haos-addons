@@ -17,6 +17,7 @@ TRACE = 5
 NOTICE = 25
 type LogLevel = Literal["trace", "debug", "info", "notice", "warning", "error", "fatal"]
 type DbLocation = Literal["data", "share"]
+type DisplayCurrency = Literal["MYR", "SGD"]
 LOG_LEVELS: dict[LogLevel, int] = {
     "trace": TRACE,
     "debug": logging.DEBUG,
@@ -64,6 +65,9 @@ class Config:
     pricecatcher_hour: int = 13
     history_days: int = 180
     db_location: DbLocation = "data"
+    fx: bool = True
+    fx_hour: int = 10
+    display_currency: DisplayCurrency = "MYR"
     notify_on_failure: bool = True
     notify_on_price_drop: bool = True
     log_level: LogLevel = "info"
@@ -125,6 +129,15 @@ def _location(raw: dict[str, object]) -> DbLocation:
     raise ConfigError("db_location must be data or share")
 
 
+def _display_currency(raw: dict[str, object]) -> DisplayCurrency:
+    value = str(raw.get("display_currency") or "MYR").strip().upper()
+    if value == "SGD":
+        return "SGD"
+    if value == "MYR":
+        return "MYR"
+    raise ConfigError("display_currency must be MYR or SGD")
+
+
 def load_config(raw: dict[str, object]) -> Config:
     """Validate raw options and produce a Config (everything is optional)."""
 
@@ -137,6 +150,9 @@ def load_config(raw: dict[str, object]) -> Config:
         pricecatcher_hour=_whole(raw, "pricecatcher_hour", 13, 0, 23),
         history_days=_whole(raw, "history_days", 180, 30, 730),
         db_location=_location(raw),
+        fx=_switch(raw, "fx", True),
+        fx_hour=_whole(raw, "fx_hour", 10, 0, 23),
+        display_currency=_display_currency(raw),
         notify_on_failure=_switch(raw, "notify_on_failure", True),
         notify_on_price_drop=_switch(raw, "notify_on_price_drop", True),
         log_level=parse_log_level(raw),
