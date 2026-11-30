@@ -134,6 +134,34 @@ class PanelArgs(dict[str, object]):
             raise PanelError(f"{key} is required")
         return text
 
+    def multiline(self, key: str, *, max_len: int = MAX_TEXT_CHARS, required: bool = False) -> str:
+        """Text from a ``textarea``: like :meth:`text`, but line breaks and tabs are kept."""
+
+        value = self.get(key)
+        if value is None:
+            value = ""
+        if not isinstance(value, str):
+            raise PanelError(f"{key} must be text")
+        text = value.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if len(text) > max_len:
+            raise PanelError(f"{key} is longer than {max_len} characters")
+        if any(not (char.isprintable() or char in "\n\t") for char in text):
+            raise PanelError(f"{key} contains control characters")
+        if required and not text:
+            raise PanelError(f"{key} is required")
+        return text
+
+    def lines(self, key: str, *, max_lines: int = 100, max_len: int = MAX_TEXT_CHARS) -> list[str]:
+        """The non-empty lines of a ``textarea`` (stripped), at most ``max_lines`` of them."""
+
+        text = self.multiline(key, max_len=max_lines * (max_len + 1))
+        rows = [line.strip() for line in text.split("\n") if line.strip()]
+        if len(rows) > max_lines:
+            raise PanelError(f"{key}: at most {max_lines} lines")
+        if any(len(line) > max_len for line in rows):
+            raise PanelError(f"{key}: a line is longer than {max_len} characters")
+        return rows
+
     def ident(self, key: str, pattern: re.Pattern[str] | None = None, *, max_len: int = 200) -> str:
         """An identifier the page echoes back (an account, a device, a key): required, and matching ``pattern``."""
 

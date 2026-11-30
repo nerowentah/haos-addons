@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,26 @@ class DatabaseTest(unittest.TestCase):
             first.close()
             with self.assertRaises(db_mod.DatabaseError):
                 db_mod.Database(path)
+
+
+class MigrationTest(unittest.TestCase):
+    def test_a_version_1_database_gets_the_manual_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prices.db"
+            conn = sqlite3.connect(path)
+            conn.executescript(f"BEGIN; {db_mod._SCHEMA_V1} PRAGMA user_version = 1; COMMIT;")
+            conn.execute(
+                "INSERT INTO vendors (key, name, country, currency, adapter, base_url) VALUES ('x', 'X', 'MY', 'MYR', 'productpage', 'https://x.example')"
+            )
+            conn.execute("INSERT INTO offers (vendor_id, url) VALUES (1, 'https://x.example/p')")
+            conn.commit()
+            conn.close()
+            upgraded = db_mod.Database(path)
+            try:
+                self.assertFalse(upgraded.offers()[0].manual)
+                self.assertEqual(upgraded._conn.execute("PRAGMA user_version").fetchone()[0], db_mod.SCHEMA_VERSION)
+            finally:
+                upgraded.close()
 
 
 class CompareTest(unittest.TestCase):

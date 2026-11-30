@@ -158,6 +158,46 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(vendor.status, "ok")
 
 
+class ManualAndBulkTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = memory_db()
+        self.addCleanup(self.db.close)
+        self.db.seed_vendors(PRESETS)
+        self.transport = FakeTransport()
+        self.checker = checker.Checker(self.db, polite(self.transport), parse_days=lambda: 7, clock=lambda: NOW)
+
+    def test_several_urls_for_one_product_across_shops(self) -> None:
+        item = self.db.add_item("Kirei Kirei hand soap 250ml")
+        venus = "https://www.venusbeauty.com.sg/kirei-kirei-handwash-250ml-blooming-floral.html"
+        fairprice = "https://www.fairprice.com.sg/product/supreme-gold-1121-basmati-rice-5kg-13194415"
+        other = "https://shop.example.sg/kirei"
+        self.transport.add(venus, fixture("magento_product.html"))
+        self.transport.add(fairprice, fixture("fairprice_product.html"))
+        self.transport.add(other, '<meta property="product:price:amount" content="3.10"><title>Kirei</title>')
+        added, read, duplicates, problems = self.checker.add_urls([venus, fairprice, other, venus], item)
+        self.assertEqual((added, read, duplicates, problems), (3, 3, 1, []))
+        offers = self.db.offers(item_id=item)
+        names = {self.db.vendor(o.vendor_id).name for o in offers}  # type: ignore[union-attr]
+        self.assertEqual(names, {"Venus Beauty", "FairPrice", "shop.example.sg"})
+
+    def test_a_blocked_shop_takes_a_price_entered_by_hand(self) -> None:
+        aeon = next(v for v in self.db.vendors() if v.key == "aeon")
+        url = "https://myaeon2go.com/products/example"
+        self.transport.add("https://myaeon2go.com/products/", fixture("bot_wall.html"), status=403)
+        offer_id = self.db.add_offer(aeon.id, url)
+        self.db.set_manual_price(
+            offer_id, price=4.5, regular_price=None, in_stock=True, currency="MYR", at=NOW.isoformat()
+        )
+        self.assertEqual(self.db.due_offers("9999-01-01", 10), [])  # never scheduled
+        offer = self.db.offer(offer_id)
+        assert offer is not None
+        result = self.checker.check_offer(offer, aeon)  # "Check now" still tries, and keeps the typed price
+        self.assertEqual(result.status, "blocked")
+        offer = self.db.offer(offer_id)
+        assert offer is not None
+        self.assertEqual((offer.manual, offer.valid, offer.price, offer.parse_method), (True, True, 4.5, "manual"))
+
+
 class CustomUrlTest(unittest.TestCase):
     def setUp(self) -> None:
         self.db = memory_db()

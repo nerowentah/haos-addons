@@ -48,6 +48,7 @@ EXPIRY_SOON_DAYS = 3
 MAX_ROWS = 200
 ITEM_ID = re.compile(r"\d{1,9}")
 SHOWN_BASKET_STORES = 5
+MAX_BULK_URLS = 40
 
 
 def _money(currency: str, value: float | None) -> str:
@@ -117,8 +118,48 @@ def _item_form(item: Item | None = None) -> list[dict[str, object]]:
     ]
 
 
+def _urls_field() -> dict[str, object]:
+    return field(
+        "urls",
+        "Product page addresses",
+        "textarea",
+        required=True,
+        placeholder="https://www.venusbeauty.com.sg/…\nhttps://www.fairprice.com.sg/product/…",
+        description=f"One https:// address per line (up to {MAX_BULK_URLS}), from any shops. Each is read now.",
+    )
+
+
+def _url_lines(args: PanelArgs) -> list[str]:
+    urls: list[str] = []
+    for index, line in enumerate(args.lines("urls", max_lines=MAX_BULK_URLS, max_len=2000), start=1):
+        try:
+            urls.append(PanelArgs({"url": line}).url("url"))
+        except PanelError:
+            raise PanelError(f"Line {index} is not an https:// address") from None
+    if not urls:
+        raise PanelError("Paste at least one product URL")
+    return list(dict.fromkeys(urls))
+
+
+def _manual_form(offer: Offer) -> list[dict[str, object]]:
+    return [
+        field(
+            "price",
+            "Price you pay now",
+            "number",
+            required=True,
+            value=offer.price,
+            minimum=0,
+            step=0.01,
+            description="For a shop the app cannot read (for example AEON): copy the price from its app or site",
+        ),
+        field("regular_price", "Price before promotion", "number", value=offer.regular_price, minimum=0, step=0.01),
+        field("in_stock", "In stock", "checkbox", value=offer.in_stock is not False),
+    ]
+
+
 def _item_search(
-    key: str = "item_id", label: str = "Tracking list item", item: Item | None = None
+    key: str = "item_id", label: str = "Tracking list item", item: Item | None = None, description: str = ""
 ) -> dict[str, object]:
     return field(
         key,
@@ -127,7 +168,7 @@ def _item_search(
         source="items",
         value=str(item.id) if item else "",
         value_label=item.name if item else "",
-        description="Optional: start typing to pick an item",
+        description=description or "Optional: start typing to pick an item",
     )
 
 
@@ -692,12 +733,13 @@ def _item_detail_card(app: App, entry: compare.ItemPrices) -> dict[str, object]:
         "stats": [stat("PriceCatcher item", pc_label or "Not linked"), stat("Target", item.target_price)],
         "actions": [
             button(
-                "offer.add",
-                "Add product URL",
+                "offer.bulk",
+                "Add product URLs",
                 {"item_id": str(item.id)},
                 icon="mdi:link-variant",
-                form=[field("url", "Product page address", "url", required=True)],
-                submit="Add",
+                form=[_urls_field()],
+                form_title=f"Product URLs for {item.name}",
+                submit="Add and read",
             ),
             button(
                 "item.pc_link",
@@ -743,9 +785,9 @@ def _offers_card(offers: Sequence[Offer], by_vendor: dict[int, Vendor], by_item:
                         sub=f"was {_money(currency, offer.regular_price)}" if offer.regular_price else "",
                     ),
                     "valid": cell(
-                        "✓" if offer.valid else "✗" if offer.valid is False else "?",
+                        "✎" if offer.manual else "✓" if offer.valid else "✗" if offer.valid is False else "?",
                         tone="ok" if offer.valid else "error" if offer.valid is False else "off",
-                        sub=STATUS_TEXT.get(offer.status, (offer.status, ""))[0],
+                        sub="entered by hand" if offer.manual else STATUS_TEXT.get(offer.status, (offer.status, ""))[0],
                     ),
                     "checked": cell(_when(offer.last_checked), sub=offer.status_reason[:120]),
                     "changed": _when(offer.last_changed),
@@ -753,6 +795,15 @@ def _offers_card(offers: Sequence[Offer], by_vendor: dict[int, Vendor], by_item:
                 },
                 actions=[
                     button("offer.check", "Check now", {"id": str(offer.id)}, icon="mdi:refresh"),
+                    button(
+                        "offer.manual",
+                        "Enter price",
+                        {"id": str(offer.id)},
+                        icon="mdi:tag",
+                        form=_manual_form(offer),
+                        form_title=f"Price at {vendor.name if vendor else 'this shop'}",
+                        submit="Save price",
+                    ),
                     button(
                         "offer.edit",
                         "Edit",
@@ -801,6 +852,14 @@ def _offers_card(offers: Sequence[Offer], by_vendor: dict[int, Vendor], by_item:
                 icon="mdi:plus",
                 form=[field("url", "Product page address", "url", required=True), _item_search()],
                 submit="Add",
+            ),
+            button(
+                "offer.bulk",
+                "Add several URLs",
+                icon="mdi:link-variant",
+                form=[_urls_field(), _item_search(description="The product these links are for, e.g. one hand soap")],
+                form_title="Product URLs for one product",
+                submit="Add and read",
             ),
         ],
     }
@@ -1164,7 +1223,7 @@ def _item_fields(args: PanelArgs) -> dict[str, object]:
         "category": args.text("category", max_len=60),
         "target_price": args.number("target_price", minimum=0, maximum=100000),
         "to_buy_qty": args.number("to_buy_qty", minimum=0, maximum=10000) or 0.0,
-        "notes": args.text("notes", max_len=1000),
+        "notes": args.multiline("notes", max_len=1000),
     }
 
 
@@ -1290,6 +1349,26 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
         if action_id == "offer.delete":
             db.delete_offer(_id(args))
             return "Deleted"
+        if action_id == "offer.bulk":
+            urls = _url_lines(args)
+            for_item = _linked_item(app, args)
+            app.enqueue(f"Add {len(urls)} product URLs", lambda: app.job_add_urls(urls, for_item))
+            return f"Adding and reading {len(urls)} product URLs…"
+        if action_id == "offer.manual":
+            offer = db.offer(_id(args))
+            vendor = db.vendor(offer.vendor_id) if offer else None
+            if offer is None or vendor is None:
+                raise PanelError("That product URL no longer exists")
+            price = args.number("price", minimum=0.01, maximum=100000, required=True) or 0.0
+            regular = args.number("regular_price", minimum=0, maximum=100000)
+            db.set_manual_price(
+                offer.id,
+                price=price,
+                regular_price=regular if regular and regular > price else None,
+                in_stock=args.flag("in_stock", default=True),
+                currency=vendor.currency,
+            )
+            return "Price saved; it counts in the comparison until it is older than twice the parse interval"
         if action_id == "offer.check":
             offer_id = _id(args)
             app.enqueue(f"Check product URL {offer_id}", lambda: app.job_check_offer(offer_id))

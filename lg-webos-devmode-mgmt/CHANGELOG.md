@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.2
+
+- **Shared panel update:** multi-line text boxes in panel forms now keep their line breaks. Nothing changes in this app's panel.
+
 ## 1.13.1
 
 - **Shared panel update:** the panel can now show forms with several fields, tables with per-row buttons, and type-ahead pickers (used by Grocery Price Tracker). Nothing changes in this app's panel.

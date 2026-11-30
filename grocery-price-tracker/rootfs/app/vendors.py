@@ -11,8 +11,10 @@ budgets). What each preset uses was checked against the live sites:
   disallowed by robots.txt, so products are added by URL).
 * Lotus's: product pages by URL (``/api/`` is disallowed by robots.txt).
 * Sheng Siong: the site's own Meteor DDP methods over its websocket.
+* Venus Beauty (SG, Magento): the price boxes of its search and product pages.
 * AEON (myAEON2go): product pages by URL; the site currently answers automated
-  clients with a bot-protection wall, which the panel reports as Blocked.
+  clients with a bot-protection wall, which the panel reports as Blocked (enter
+  its price by hand on the product URL instead).
 """
 
 from __future__ import annotations
@@ -59,6 +61,15 @@ PRESETS: tuple[VendorSpec, ...] = (
     VendorSpec(
         "sheng-siong", "Sheng Siong", "SG", "shengsiong", "https://shengsiong.com.sg", can_search=True, preset=True
     ),
+    VendorSpec(
+        "venus-beauty",
+        "Venus Beauty",
+        "SG",
+        "productpage",
+        "https://www.venusbeauty.com.sg",
+        can_search=True,
+        preset=True,
+    ),
 )
 # Outlets with their own storefront host (picked in the panel). Postcodes alone do not pick one:
 # the sites resolve them in the browser.
@@ -97,7 +108,10 @@ OUTLETS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 # Search pages whose Next.js data lists products: vendor key -> URL template.
-LISTING_SEARCH = {"cold-storage": "{base}/search?q={q}"}
+LISTING_SEARCH = {
+    "cold-storage": "{base}/search?q={q}",
+    "venus-beauty": "{base}/catalogsearch/result/?q={q}",  # Magento: price boxes in the result list
+}
 PRODUCT_PATH = {"cold-storage": "/product/{slug}", "sheng-siong": "/product/{slug}"}
 ADAPTERS = ("shopify", "productpage", "shengsiong")
 
@@ -159,6 +173,23 @@ def _clean_query(query: str) -> str:
     return re.sub(r"\s+", " ", query).strip()[:MAX_QUERY]
 
 
+def rank(products: list[ProductData], query: str, limit: int = SEARCH_LIMIT) -> list[ProductData]:
+    """The products whose names share the most words with ``query`` first (shops list promotions first)."""
+
+    words = {w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 1}
+    if not words:
+        return products[:limit]
+
+    def score(product: ProductData) -> int:
+        title = set(re.findall(r"[a-z0-9]+", product.title.lower()))
+        return len(words & title)
+
+    scored = sorted(enumerate(products), key=lambda pair: (-score(pair[1]), pair[0]))
+    best = [p for _i, p in scored]
+    matching = [p for p in best if score(p) > 0]
+    return (matching or best)[:limit]
+
+
 # -- Product pages (JSON-LD / Next.js data / OpenGraph) -------------------------------------------------
 class ProductPageAdapter:
     """Any shop whose product pages carry structured data; optional search through a listing page."""
@@ -175,7 +206,7 @@ class ProductPageAdapter:
         url = template.format(base=store_base(vendor), q=quote(_clean_query(query)))
         page = client.request(url, accept="text/html")
         found = structured.parse_listing(page.text())
-        return [replace(p, url=absolute(vendor, p.url)) for p in found[: SEARCH_LIMIT * 2] if p.url][:SEARCH_LIMIT]
+        return rank([replace(p, url=absolute(vendor, p.url)) for p in found if p.url], query)
 
     def probe(self, client: net.Polite, vendor: Vendor) -> Health:
         try:
@@ -218,7 +249,9 @@ class ShopifyAdapter:
         return structured.parse_shopify_suggest(data)
 
     def search(self, client: net.Polite, vendor: Vendor, query: str) -> list[ProductData]:
-        return [replace(p, url=absolute(vendor, p.url)) for p in self._suggest(client, store_base(vendor), query)]
+        return rank(
+            [replace(p, url=absolute(vendor, p.url)) for p in self._suggest(client, store_base(vendor), query)], query
+        )
 
     def fetch(self, client: net.Polite, vendor: Vendor, url: str) -> ProductData:
         parts = urlsplit(url)
@@ -410,7 +443,7 @@ class ShengSiongAdapter:
         )
         if not isinstance(rows, list):
             raise VendorError("The product search answered something unexpected")
-        return [p for p in (self._product(vendor, r) for r in rows) if p is not None]
+        return rank([p for p in (self._product(vendor, r) for r in rows) if p is not None], query)
 
     def fetch(self, client: net.Polite, vendor: Vendor, url: str) -> ProductData:
         slug = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]

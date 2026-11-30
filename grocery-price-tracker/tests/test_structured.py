@@ -70,6 +70,22 @@ class ProductPageTest(unittest.TestCase):
                 self.assertEqual(structured.money(raw), expected)
 
 
+class MagentoTest(unittest.TestCase):
+    def test_a_search_page_lists_every_price_box(self) -> None:
+        found = structured.parse_listing(fixture("magento_search.html"))
+        self.assertEqual(len(found), 4)
+        self.assertEqual((found[1].title, found[1].price), ("Kirei Kirei Handwash 250ml Blooming Floral", 2.85))
+        self.assertEqual(
+            found[0].url, "https://www.venusbeauty.com.sg/kirei-kirei-handwash-refill-200ml-blooming-floral.html"
+        )
+        self.assertFalse(found[3].in_stock)  # shown as out of stock in the list
+
+    def test_a_product_page_uses_the_add_to_cart_product_not_related_ones(self) -> None:
+        product = structured.parse_product_page(fixture("magento_product.html"), "https://shop.example/p.html")
+        self.assertEqual((product.price, product.regular_price, product.in_stock), (2.85, 3.5, True))
+        self.assertEqual((product.external_id, product.method), ("2001", "magento-pricebox"))
+
+
 class ShopifyTest(unittest.TestCase):
     def test_suggest_answer(self) -> None:
         found = structured.parse_shopify_suggest(json.loads(fixture("shopify_suggest.json")))

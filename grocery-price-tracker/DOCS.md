@@ -48,7 +48,7 @@ Changes to these options are picked up within about 30 seconds. You don't need t
 - **Overview:** what there is to buy, the cheapest basket in RM and in S$, the next and last checks, and **Check a product URL**. Paste any `https://` product page there. It is read straight away, and **Save & track** adds it to the 7-day schedule.
 - **Cheapest to buy:** this section works from the items with a quantity to buy. It shows the cheapest vendor for each item, the **cheapest split** across stores (each item where it is cheapest), and every store's total, the best single store first, with what it does not stock. Prices are only compared within one currency.
 - **Tracking list:** your items, each with an optional brand, size, target price and quantity to buy. **Prices** shows every vendor's price (price, promotion, unit price, stock, last check) and a 30-day chart. **Search all vendors** searches the vendors that have a search; **Track** links a result to an item.
-- **Product URLs:** one row per product page. The columns are **Valid** (✓ when the last check read a price), the last check and its result, **Price changed** and **Next check**. **Check now** reads one at once.
+- **Product URLs:** one row per product page. **Add several URLs** takes one address per line, from any shops, for one tracking-list item: every shop's page for the same product. The item's **Prices** view then lists them cheapest first, with unit prices. **Enter price** stores a price you type in, for a shop that cannot be read. The columns are **Valid** (✓ when the last check read a price), the last check and its result, **Price changed** and **Next check**. **Check now** reads one at once.
 - **Home inventory:** what is at home, where it is, when it expires and the least to keep. Link a row to a tracking-list item: when it drops below the minimum, the shortfall is added to what you need to buy.
 - **Vendors & sources:** each vendor's status, outlet and postcode, and switches to turn vendors on and off. Here you can also choose the PriceCatcher areas (districts are much smaller than whole states), set the notification switches and pick the phones that get notified.
 
@@ -60,6 +60,7 @@ Changes to these options are picked up within about 30 seconds. You don't need t
 | Jaya Grocer | Shopify `search/suggest.json`, then the product `.js` | yes |
 | Cold Storage | Next.js page data of its search and product pages | yes |
 | Sheng Siong | The site's own Meteor DDP methods | yes |
+| Venus Beauty | Magento price boxes on its search and product pages | yes |
 | FairPrice | schema.org JSON-LD on product pages | add by URL. Its site search is disallowed by robots.txt. |
 | Lotus's | Product page data | add by URL. Its `/api/` is disallowed by robots.txt. |
 | AEON (myAEON2go) | Product page data | add by URL. See *Blocked* below. |
@@ -67,7 +68,7 @@ Changes to these options are picked up within about 30 seconds. You don't need t
 
 Village Grocer and Jaya Grocer run one storefront per outlet, and each outlet has its own prices. Pick yours with **Edit** on the vendor. These sites resolve a postcode in the browser, so the app cannot choose the outlet from the postcode alone.
 
-**Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt. The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this. Its physical stores are still covered by PriceCatcher.
+**Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt. The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this. Use **Enter price** on its product URL to compare it anyway: the price counts until it is older than twice the parse interval, and the row shows ✎. Its physical stores are also covered by PriceCatcher.
 
 ## Good to know
 

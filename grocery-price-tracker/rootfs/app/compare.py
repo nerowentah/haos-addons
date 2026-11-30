@@ -103,7 +103,9 @@ def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -
     fresh = last_ok is not None and now - last_ok <= dt.timedelta(days=2 * parse_days)
     usable = bool(offer.valid) and offer.in_stock is not False and fresh and vendor.enabled
     note = (
-        "out of stock"
+        "entered by hand"
+        if offer.manual and usable
+        else "out of stock"
         if offer.in_stock is False
         else "last check failed"
         if not offer.valid
