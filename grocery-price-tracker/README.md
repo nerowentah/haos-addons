@@ -16,7 +16,7 @@ Compare **grocery prices across Malaysian and Singapore supermarkets** and see t
 - **Home inventory with store links:** paste the store pages of something you buy again and again into its inventory row, and the row shows where it is cheapest now.
 - **RM and S$ both ways:** a daily market exchange rate converts every price, and each store's prices are always in its own country's currency.
 - **Enter a price by hand** for a shop that blocks automated reading, such as AEON.
-- **Polite by design.** Prices are parsed every 7 days by default and spread over the week. The app obeys robots.txt, keeps 5 seconds between requests to a shop and backs off when asked. A site that blocks automated access is shown as **Blocked**; the app never tries to get past it.
+- **Polite by design.** Prices are parsed every 7 days by default and spread over the week. The app obeys robots.txt, sends at most one request a minute to each shop and backs off when asked. A site that blocks automated access is shown as **Blocked**; the app never tries to get past it.
 
 ## Install
 

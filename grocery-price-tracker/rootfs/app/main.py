@@ -99,7 +99,8 @@ class App:
         self.supervisor = supervisor
         self.store = store
         self.db = db
-        self.client = client or net.Polite()
+        self.stopping = threading.Event()
+        self.client = client or net.Polite(stop=self.stopping)
         self.clock = clock
         self.version = VERSION
         self.checker = Checker(
@@ -115,7 +116,6 @@ class App:
         self.lock = threading.RLock()
         self.options_lock = threading.Lock()
         self.pending: tuple[dict[str, object], Config] | None = None
-        self.stopping = threading.Event()
         self.wake = threading.Event()
         self.jobs: queue.Queue[tuple[str, Callable[[], str | None]]] = queue.Queue()
         self.busy: str | None = None
