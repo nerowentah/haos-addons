@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 import net
 import vendors
 from db import Vendor
-from structured import ProductData
 from helpers import Clock, FakeTransport, fixture, polite
+from structured import ProductData
 
 
 def vendor(key: str = "cold-storage", adapter: str = "productpage", base: str = "https://coldstorage.com.sg") -> Vendor:
