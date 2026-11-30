@@ -50,13 +50,6 @@ ITEM_ID = re.compile(r"\d{1,9}")
 SHOWN_BASKET_STORES = 5
 MAX_BULK_URLS = 40
 COUNTRY_OPTIONS = [("MY", "Malaysia (RM)"), ("SG", "Singapore (S$)")]
-SHOWN_RUNS = 8
-RUN_NAMES = {
-    "prices": "Price check",
-    "validity": "Validity check",
-    "pricecatcher": "PriceCatcher import",
-    "fx": "Exchange rate",
-}
 
 
 def _money(currency: str, value: float | None) -> str:
@@ -357,7 +350,6 @@ def _overview_cards(
     by_vendor: dict[int, Vendor],
 ) -> list[dict[str, object]]:
     app = view.app
-    db = app.db
     invalid = sum(1 for o in offers if o.valid is False)
     due = [o.next_check for o in offers if o.next_check and not o.manual]
     anywhere, counted = compare.anywhere_total(view.prices, view.rates, view.display)
@@ -373,22 +365,6 @@ def _overview_cards(
         stat("Product URLs", len(offers), f"{invalid} invalid" if invalid else ""),
         stat("Next check", _when(min(due)) if due else "-"),
     ]
-    runs = db.recent_runs(SHOWN_RUNS)
-    rows = [
-        table_row(
-            str(run.id),
-            {
-                "run": RUN_NAMES.get(run.kind, run.kind),
-                "when": _when(run.finished or run.started),
-                "result": cell(
-                    "Running" if run.finished is None else "OK" if run.ok else "Failed",
-                    tone="off" if run.finished is None else "ok" if run.ok else "error",
-                ),
-                "message": cell(run.message[:160] or "-"),
-            },
-        )
-        for run in runs
-    ]
     blocked = [v.name for v in vendors if v.enabled and v.status in {"blocked", "changed", "down"}]
     card: dict[str, object] = {
         "id": "overview",
@@ -398,17 +374,6 @@ def _overview_cards(
         "subtitle": f"Every product URL is parsed again every {app.config.price_parse_days} days",
         "badge": badge("Working", "warn") if app.busy else badge("Idle", "ok"),
         "stats": stats,
-        "table": table(
-            [
-                column("run", "Run"),
-                column("when", "When"),
-                column("result", "Result"),
-                column("message", "Details"),
-            ],
-            rows,
-            title="Recent runs",
-            empty="Nothing has run yet.",
-        ),
         "actions": [
             button("run.due", "Check due now", icon="mdi:refresh"),
             button("run.validity", "Run validity check", icon="mdi:check-decagram"),

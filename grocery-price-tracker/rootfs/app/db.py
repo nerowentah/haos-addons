@@ -1045,9 +1045,6 @@ class Database:
         row = self._one("SELECT * FROM runs WHERE kind = ? AND finished IS NOT NULL ORDER BY id DESC LIMIT 1", (kind,))
         return None if row is None else _run(row)
 
-    def recent_runs(self, limit: int = 10) -> list[Run]:
-        return [_run(r) for r in self._rows("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
-
     # -- exchange rates ---------------------------------------------------------------------------------------
     def add_rate(self, rate: Rate) -> None:
         with self.tx() as conn:
