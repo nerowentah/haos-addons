@@ -72,7 +72,7 @@ jobs:
         python .github/scripts/check_schema.py
         python tools/sync_shared.py --check
         MYPYPATH=shared/app:shared/tests/stubs:tools mypy shared/app shared/tests tools
-        for app in api-key-manager mobile-device-manager ranhill-saj-bill-checker lg-webos-devmode-mgmt tnb-usage-checker cloudflare-tunnel ssl-cert-manager storage-optimizer; do
+        for app in api-key-manager mobile-device-manager ranhill-saj-bill-checker lg-webos-devmode-mgmt tnb-usage-checker cloudflare-tunnel ssl-cert-manager storage-optimizer grocery-price-tracker; do
           echo "::group::mypy $app"; MYPYPATH="$app/rootfs/app" mypy "$app/rootfs/app" "$app/tests"; echo "::endgroup::"
         done
         ruff check .

@@ -21,6 +21,7 @@ ALL = "*"
 WITH_SUPERVISOR = (
     "api-key-manager",
     "cloudflare-tunnel",
+    "grocery-price-tracker",
     "mobile-device-manager",
     "ranhill-saj-bill-checker",
     "ssl-cert-manager",
@@ -37,7 +38,7 @@ SHARED: dict[str, tuple[str, ...] | str] = {
     "safefile.py": ALL,
     "jsonval.py": ALL,
     "redact.py": ALL,
-    "safehttp.py": ("cloudflare-tunnel", "ssl-cert-manager", "tnb-usage-checker"),
+    "safehttp.py": ("cloudflare-tunnel", "grocery-price-tracker", "ssl-cert-manager", "tnb-usage-checker"),
     "store.py": WITH_SUPERVISOR,
     "supervisor.py": WITH_SUPERVISOR,
     "maintenance.py": ("lg-webos-devmode-mgmt", "tnb-usage-checker"),

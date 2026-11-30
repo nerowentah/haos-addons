@@ -1,0 +1,227 @@
+"""The cheapest view: every item's price at every vendor, the cheapest store per item, and basket totals.
+
+Prices are only compared within one currency (RM with RM, S$ with S$; no
+exchange rates). An offer counts when its last check worked, it is not out of
+stock and it was read within twice the parse interval; older ones are shown
+as stale but never ranked.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import units
+from db import CURRENCY, InventoryRow, Item, Offer, PcPrice, Vendor
+
+PC_STALE_DAYS = 14
+
+
+@dataclass(frozen=True, slots=True)
+class PriceRow:
+    """One price of one item at one store (an online vendor or a PriceCatcher premise)."""
+
+    store_key: str  # "v:<vendor id>" or "pc:<premise code>"
+    store: str
+    kind: str  # online | pricecatcher
+    currency: str
+    price: float
+    regular_price: float | None
+    unit_price: float | None
+    unit_label: str
+    url: str
+    in_stock: bool | None
+    checked: str
+    usable: bool
+    note: str = ""
+    offer_id: int | None = None
+
+    @property
+    def rank_key(self) -> tuple[float, float]:
+        return (self.price, self.unit_price if self.unit_price is not None else float("inf"))
+
+
+@dataclass(slots=True)
+class ItemPrices:
+    item: Item
+    need: float
+    rows: list[PriceRow] = field(default_factory=list)
+
+    def best(self, currency: str) -> PriceRow | None:
+        usable = [r for r in self.rows if r.usable and r.currency == currency]
+        return min(usable, key=lambda r: r.rank_key) if usable else None
+
+    def best_unit(self, currency: str) -> PriceRow | None:
+        usable = [r for r in self.rows if r.usable and r.currency == currency and r.unit_price is not None]
+        return min(usable, key=lambda r: r.unit_price or 0.0) if usable else None
+
+    @property
+    def currencies(self) -> list[str]:
+        return sorted({r.currency for r in self.rows})
+
+
+@dataclass(frozen=True, slots=True)
+class StoreTotal:
+    store_key: str
+    store: str
+    total: float
+    covered: int
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Basket:
+    currency: str
+    items: int  # to-buy items with at least one usable price in this currency
+    split_total: float
+    split: dict[str, list[tuple[str, float, float, str]]]  # store -> [(item name, qty, line total, url)]
+    single: tuple[StoreTotal, ...]  # best first
+
+
+def _parse(stamp: str | None) -> dt.datetime | None:
+    if not stamp:
+        return None
+    try:
+        moment = dt.datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=dt.UTC)
+
+
+def needed(item: Item, inventory: Sequence[InventoryRow]) -> float:
+    """What to buy: the item's own to-buy quantity plus what linked inventory rows are short of."""
+
+    short = sum(max(row.min_qty - row.qty, 0.0) for row in inventory if row.item_id == item.id and row.low)
+    return round(item.to_buy_qty + short, 3)
+
+
+def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -> PriceRow | None:
+    if offer.price is None:
+        return None
+    last_ok = _parse(offer.last_ok)
+    fresh = last_ok is not None and now - last_ok <= dt.timedelta(days=2 * parse_days)
+    usable = bool(offer.valid) and offer.in_stock is not False and fresh and vendor.enabled
+    note = (
+        "out of stock"
+        if offer.in_stock is False
+        else "last check failed"
+        if not offer.valid
+        else "stale"
+        if not fresh
+        else "vendor off"
+        if not vendor.enabled
+        else ""
+    )
+    return PriceRow(
+        store_key=f"v:{vendor.id}",
+        store=vendor.name,
+        kind="online",
+        currency=offer.currency or vendor.currency,
+        price=offer.price,
+        regular_price=offer.regular_price,
+        unit_price=offer.unit_price,
+        unit_label=offer.unit_label,
+        url=offer.url,
+        in_stock=offer.in_stock,
+        checked=offer.last_ok or "",
+        usable=usable,
+        note=note,
+        offer_id=offer.id,
+    )
+
+
+def pc_row(price: PcPrice, today: dt.date) -> PriceRow:
+    size = units.parse_size(price.unit)
+    unit = units.unit_price(price.price, size)
+    try:
+        age = (today - dt.date.fromisoformat(price.day)).days
+    except ValueError:
+        age = PC_STALE_DAYS + 1
+    usable = age <= PC_STALE_DAYS
+    return PriceRow(
+        store_key=f"pc:{price.premise_code}",
+        store=f"{price.premise} ({price.district})" if price.district else price.premise,
+        kind="pricecatcher",
+        currency=CURRENCY["MY"],
+        price=price.price,
+        regular_price=None,
+        unit_price=unit[0] if unit else None,
+        unit_label=unit[1] if unit else "",
+        url="",
+        in_stock=None,
+        checked=price.day,
+        usable=usable,
+        note="" if usable else "stale",
+    )
+
+
+def build(  # noqa: PLR0913 - everything the view combines
+    items: Sequence[Item],
+    offers: Sequence[Offer],
+    vendors: Sequence[Vendor],
+    inventory: Sequence[InventoryRow],
+    pc_prices: dict[int, list[PcPrice]],
+    *,
+    parse_days: int,
+    now: dt.datetime | None = None,
+) -> list[ItemPrices]:
+    """Every item with all its prices (``pc_prices``: item id -> its PriceCatcher prices)."""
+
+    moment = now or dt.datetime.now(dt.UTC)
+    by_vendor = {v.id: v for v in vendors}
+    out: list[ItemPrices] = []
+    for item in items:
+        entry = ItemPrices(item, needed(item, inventory))
+        for offer in offers:
+            vendor = by_vendor.get(offer.vendor_id)
+            if offer.item_id != item.id or vendor is None:
+                continue
+            row = offer_row(offer, vendor, moment, parse_days)
+            if row is not None:
+                entry.rows.append(row)
+        entry.rows.extend(pc_row(p, moment.date()) for p in pc_prices.get(item.id, []))
+        entry.rows.sort(key=lambda r: (not r.usable, r.currency, r.rank_key))
+        out.append(entry)
+    return out
+
+
+def baskets(prices: Sequence[ItemPrices]) -> list[Basket]:
+    """Per currency: the cheapest split across stores, and every store's total for what it stocks."""
+
+    wanted = [p for p in prices if p.need > 0]
+    result: list[Basket] = []
+    for currency in sorted({r.currency for p in wanted for r in p.rows if r.usable}):
+        split: dict[str, list[tuple[str, float, float, str]]] = {}
+        split_total = 0.0
+        stores: dict[str, tuple[str, float, int]] = {}
+        counted = 0
+        for entry in wanted:
+            best = entry.best(currency)
+            if best is None:
+                continue
+            counted += 1
+            line = round(best.price * entry.need, 2)
+            split.setdefault(best.store, []).append((entry.item.name, entry.need, line, best.url))
+            split_total += line
+            cheapest_here: dict[str, PriceRow] = {}
+            for row in entry.rows:
+                if row.usable and row.currency == currency:
+                    current = cheapest_here.get(row.store_key)
+                    if current is None or row.rank_key < current.rank_key:
+                        cheapest_here[row.store_key] = row
+            for key, row in cheapest_here.items():
+                name, total, covered = stores.get(key, (row.store, 0.0, 0))
+                stores[key] = (name, total + row.price * entry.need, covered + 1)
+        names = [e.item.name for e in wanted if e.best(currency) is not None]
+        single = []
+        for key, (name, total, covered) in stores.items():
+            have = {
+                e.item.name
+                for e in wanted
+                if any(r.store_key == key and r.usable and r.currency == currency for r in e.rows)
+            }
+            single.append(StoreTotal(key, name, round(total, 2), covered, tuple(n for n in names if n not in have)))
+        single.sort(key=lambda s: (-s.covered, s.total))
+        result.append(Basket(currency, counted, round(split_total, 2), split, tuple(single)))
+    return result

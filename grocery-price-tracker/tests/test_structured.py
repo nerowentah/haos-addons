@@ -1,0 +1,135 @@
+"""The structured-data readers, pinned to the data shapes the vendors really send (trimmed fixtures)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
+
+import structured
+import units
+from helpers import fixture
+
+
+class ProductPageTest(unittest.TestCase):
+    def test_fairprice_json_ld_with_a_stray_brace(self) -> None:
+        url = "https://www.fairprice.com.sg/product/supreme-gold-1121-basmati-rice-5kg-13194415"
+        product = structured.parse_product_page(fixture("fairprice_product.html"), url)
+        self.assertEqual(
+            (product.title, product.price, product.currency), ("Supreme Gold 1121 Basmati Rice", 17.2, "SGD")
+        )
+        self.assertTrue(product.in_stock)
+        self.assertEqual(product.method, "json-ld")
+
+    def test_cold_storage_server_components_payload(self) -> None:
+        url = "https://coldstorage.com.sg/product/oatside-barista-blend-oat-milk-1l"
+        product = structured.parse_product_page(fixture("coldstorage_product.html"), url)
+        self.assertEqual(
+            (product.title, product.price, product.method), ("Oatside Barista Blend Oat Milk 1L", 6.15, "next-rsc")
+        )
+        self.assertTrue(product.in_stock)
+
+    def test_a_listing_finds_promotions_and_stock(self) -> None:
+        found = structured.parse_listing(fixture("coldstorage_search.html"))
+        self.assertEqual(len(found), 3)
+        promo = found[1]
+        self.assertEqual((promo.price, promo.regular_price), (9.8, 10.8))
+        self.assertFalse(found[2].in_stock)
+
+    def test_the_product_matching_the_url_wins(self) -> None:
+        page = fixture("coldstorage_search.html")
+        products = [p for value in structured.rsc_values(page) for p in structured.walk_products(value, "x")]
+        picked = structured.pick_for_url(products, "https://coldstorage.com.sg/product/arla-organic-fresh-milk-2x1l")
+        self.assertIsNotNone(picked)
+        assert picked is not None
+        self.assertEqual(picked.title, "Arla Organic Fresh Milk Bundle Pack 2 x 900ml")
+
+    def test_opengraph_is_the_last_resort(self) -> None:
+        page = (
+            '<html><head><meta property="og:title" content="Tea &amp; Biscuits">'
+            '<meta property="product:price:amount" content="12.50">'
+            '<meta property="product:price:currency" content="myr"></head></html>'
+        )
+        product = structured.parse_product_page(page, "https://shop.example/p/1")
+        self.assertEqual(
+            (product.title, product.price, product.currency, product.method),
+            ("Tea & Biscuits", 12.5, "MYR", "opengraph"),
+        )
+
+    def test_a_page_without_data_is_a_parse_error(self) -> None:
+        with self.assertRaises(structured.ParseError):
+            structured.parse_product_page("<html><body><p>RM 9.99</p></body></html>", "https://shop.example/p/1")
+
+    def test_money_reads_text_and_numbers(self) -> None:
+        cases = {"RM 7.99": 7.99, "1,299.00": 1299.0, "7,99": 7.99, 5: 5.0, "free": None, True: None, -1: None}
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(structured.money(raw), expected)
+
+
+class ShopifyTest(unittest.TestCase):
+    def test_suggest_answer(self) -> None:
+        found = structured.parse_shopify_suggest(json.loads(fixture("shopify_suggest.json")))
+        first = found[0]
+        self.assertEqual(
+            (first.title, first.price, first.regular_price), ("MILKLAB FULL CREAM DAIRY MILK 1L", 7.99, 9.2)
+        )
+        self.assertEqual(first.url, "/products/milklab-full-cream-dairy-milk-1l")  # tracking parameters dropped
+        self.assertIsNone(found[1].regular_price)  # compare_at 0.00 is not a promotion
+
+    def test_product_js_prices_are_cents(self) -> None:
+        data = {
+            "id": 1,
+            "title": "Example Milk 1L",
+            "handle": "example-milk-1l",
+            "available": True,
+            "variants": [{"price": 799, "compare_at_price": 920, "available": False}],
+        }
+        product = structured.parse_shopify_product(data)
+        self.assertEqual((product.price, product.regular_price, product.in_stock), (7.99, 9.2, False))
+        with self.assertRaises(structured.ParseError):
+            structured.parse_shopify_product({"title": "x", "variants": []})
+
+
+class ShengSiongShapeTest(unittest.TestCase):
+    def test_a_ddp_row(self) -> None:
+        row = json.loads(fixture("shengsiong_search.json"))[0]
+        product = structured.product_from_dict(row, "meteor-ddp")
+        assert product is not None
+        self.assertEqual(
+            (product.title, product.price, product.regular_price, product.in_stock),
+            ("Farm Fresh Pure Fresh Milk", 6.0, 6.7, True),
+        )
+        self.assertEqual(product.size_text, "2 L")
+
+
+class UnitsTest(unittest.TestCase):
+    def test_pack_sizes(self) -> None:
+        cases = {
+            "Fresh Milk 1L": (1000.0, "ml"),
+            "Ice Tea 24s x 250ml": (6000.0, "ml"),
+            "Milk Bundle Pack 2 x 900ml": (1800.0, "ml"),
+            "Soda 330ml x 12": (3960.0, "ml"),
+            "Rice 5kg": (5000.0, "g"),
+            "Bread 400g": (400.0, "g"),
+            "Eggs 30s": (30.0, "pc"),
+            "Underpads 10 per pack": (10.0, "pc"),
+        }
+        for text, (amount, unit) in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(units.parse_size(text), units.Size(amount, unit))
+        self.assertIsNone(units.parse_size("Fresh vegetables"))
+
+    def test_unit_prices(self) -> None:
+        self.assertEqual(units.unit_price(10.0, units.parse_size("5kg")), (0.2, "100 g"))
+        self.assertEqual(units.unit_price(6.0, units.parse_size("2 L")), (3.0, "L"))
+        self.assertIsNone(units.unit_price(None, units.parse_size("1L")))
+        self.assertEqual(units.parse_unit_price_text("0.65/pc"), (0.65, "pc"))
+        self.assertEqual(units.parse_unit_price_text("0.3/100ml"), (3.0, "L"))
+
+
+if __name__ == "__main__":
+    unittest.main()

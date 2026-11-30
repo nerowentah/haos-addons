@@ -120,6 +120,16 @@ ignore = ["E501"]
   "PLR2004",
   "PT009",
 ]
+"grocery-price-tracker/**/*.py" = [
+  "TRY003",
+]
+"grocery-price-tracker/tests/*.py" = [
+  "TRY003",
+  "S101",
+  "SLF001",
+  "PLR2004",
+  "PT009",
+]
 "mobile-device-manager/tests/*.py" = [
   "TRY003",
   "S101",

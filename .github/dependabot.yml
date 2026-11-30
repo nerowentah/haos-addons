@@ -30,11 +30,12 @@ updates:
 
   # One entry for every app folder (each image is still built from its own
   # folder). group-by emits one PR per base image across all of them, so a
-  # shared base-image bump is reviewed once instead of eight times.
+  # shared base-image bump is reviewed once instead of nine times.
   - package-ecosystem: "docker"
     directories:
       - "/api-key-manager"
       - "/cloudflare-tunnel"
+      - "/grocery-price-tracker"
       - "/lg-webos-devmode-mgmt"
       - "/mobile-device-manager"
       - "/ranhill-saj-bill-checker"

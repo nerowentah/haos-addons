@@ -1,5 +1,6 @@
 [codespell]
 skip = .git,node_modules,*.lock,.venv,dist,*.min.js,*.svg
 # hass: Home Assistant's bashio/s6 namespace (hass.io, bashio::hass).
-ignore-words-list = hass
+# paket: Malay for "pack", a pack-size unit in Grocery Price Tracker.
+ignore-words-list = hass,paket
 quiet-level = 2

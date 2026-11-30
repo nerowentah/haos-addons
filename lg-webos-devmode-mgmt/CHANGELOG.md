@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.1
+
+- **Shared panel update:** the panel can now show forms with several fields, tables with per-row buttons, and type-ahead pickers (used by Grocery Price Tracker). Nothing changes in this app's panel.
+
 ## 1.13.0
 
 - **The TV's own countdown is shown as Time left.** With `host` set, the app now asks the TV's Developer Mode service for the session time the TV itself counts down (the number in its Developer Mode app) and shows it as **Time left**, with **LG reports** next to it. If the TV cannot be read, LG's value is shown as before. That explains why the panel used to say 1000 h while the TV said 980 h: LG's answer was taken right after a renewal and the TV keeps its own, older countdown until a renewal is made on the TV itself. **LG reports** is the value that decides when the session expires.

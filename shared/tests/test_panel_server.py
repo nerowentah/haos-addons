@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
@@ -36,12 +37,19 @@ class _App:
         self.actions.append((action_id, args))
         return "done"
 
+    def panel_options(self, source: str, query: str) -> list[dict[str, str]]:
+        if source == "boom":
+            raise RuntimeError("secret detail")
+        return [webui.option(i, f"{query} {i}") for i in range(webui.MAX_OPTIONS + 10)]
+
 
 class PanelServerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.app = _App()
         router = webui.PanelRouter(self.app)
-        self.server = webui.PanelServer(APP / "web", router.get_state, router.on_toggle, router.on_action, port=0)
+        self.server = webui.PanelServer(
+            APP / "web", router.get_state, router.on_toggle, router.on_action, port=0, on_options=router.on_options
+        )
         self.server.start()
         self.addCleanup(self.server.stop)
 
@@ -139,6 +147,22 @@ class PanelServerTest(unittest.TestCase):
             status, reply = self.post("/api/action", {"id": "boom"})
         self.assertEqual(status, 500)
         self.assertNotIn("secret detail", json.dumps(reply))
+
+    def test_typeahead_options_are_capped_and_well_formed(self) -> None:
+        status, _headers, body = self.request("GET", "/x/api/options?source=items&q=milk")
+        options = json.loads(body)["options"]
+        self.assertEqual((status, len(options)), (200, webui.MAX_OPTIONS))
+        self.assertEqual(options[0], {"value": "0", "label": "milk 0", "description": ""})
+
+    def test_typeahead_refuses_odd_sources_and_long_queries(self) -> None:
+        for path in ("/api/options?source=../x&q=a", "/api/options?q=a", f"/api/options?source=a&q={'x' * 101}"):
+            with self.subTest(path=path[:40]):
+                self.assertEqual(self.request("GET", path)[0], 400)
+
+    def test_a_typeahead_error_does_not_leak_its_details(self) -> None:
+        status, _headers, body = self.request("GET", "/api/options?source=boom&q=a")
+        self.assertEqual(status, 500)
+        self.assertNotIn(b"secret detail", body)
 
     def test_unknown_paths_and_methods(self) -> None:
         self.assertEqual(self.post("/api/other", {})[0], 404)
@@ -258,6 +282,54 @@ class PanelArgsTest(unittest.TestCase):
         for rows in ([], too_many, too_big, [{"name": "a.pem", "text": 5}], "nope"):
             with self.subTest(rows=str(rows)[:30]), self.assertRaises(webui.PanelError):
                 webui.PanelArgs({"files": rows}).files()
+
+    def test_number_bounds_and_types(self) -> None:
+        args = webui.PanelArgs({"qty": "2.5", "n": 3, "empty": "", "bad": True, "nan": "nan"})
+        self.assertEqual(args.number("qty"), 2.5)
+        self.assertEqual(args.number("n", integer=True, minimum=0, maximum=3), 3.0)
+        self.assertIsNone(args.number("empty"))
+        for key, kwargs in (("empty", {"required": True}), ("bad", {}), ("nan", {}), ("qty", {"integer": True})):
+            with self.subTest(key=key), self.assertRaises(webui.PanelError):
+                args.number(key, **kwargs)
+        with self.assertRaises(webui.PanelError):
+            args.number("n", maximum=2)
+
+    def test_choice_ids_url_and_date(self) -> None:
+        args = webui.PanelArgs({"c": "b", "ids": ["1", 2], "u": "https://shop.example/p/1", "d": "2026-01-31"})
+        self.assertEqual(args.choice("c", {"a", "b"}), "b")
+        self.assertEqual(args.choice("missing", {"a"}, default="a"), "a")
+        self.assertEqual(args.ids("ids"), ["1", "2"])
+        self.assertEqual(args.url("u"), "https://shop.example/p/1")
+        self.assertEqual(str(args.date("d")), "2026-01-31")
+        bad: tuple[Callable[[], object], ...] = (
+            lambda: args.choice("c", {"a"}),
+            lambda: webui.PanelArgs({"ids": "1"}).ids("ids"),
+            lambda: webui.PanelArgs({"u": "http://shop.example/"}).url("u"),
+            lambda: webui.PanelArgs({"u": "https://user:pw@shop.example/"}).url("u"),
+            lambda: webui.PanelArgs({"u": "javascript:alert(1)"}).url("u"),
+            lambda: webui.PanelArgs({"d": "31/01/2026"}).date("d"),
+        )
+        for index, call in enumerate(bad):
+            with self.subTest(index=index), self.assertRaises(webui.PanelError):
+                call()
+
+
+class ViewModelHelpersTest(unittest.TestCase):
+    def test_form_actions_and_fields(self) -> None:
+        item = webui.action("add", "Add", form=[webui.field("name", "Name", required=True)])
+        self.assertEqual(item["form"], [webui.field("name", "Name", required=True)])
+        with self.assertRaises(ValueError):
+            webui.action("add", "Add", form=[webui.field("a", "A")], prompt="x")
+        with self.assertRaises(ValueError):
+            webui.field("a", "A", "colour")
+        with self.assertRaises(ValueError):
+            webui.field("a", "A", "search")
+
+    def test_tables_wrap_plain_cells_and_refuse_unsafe_links(self) -> None:
+        row = webui.table_row("1", {"name": "Milk", "price": webui.cell("RM 1", tone="ok")})
+        self.assertEqual(row["cells"], {"name": webui.cell("Milk"), "price": webui.cell("RM 1", tone="ok")})
+        with self.assertRaises(ValueError):
+            webui.cell("x", url="javascript:alert(1)")
 
 
 if __name__ == "__main__":
