@@ -2,7 +2,7 @@
 #   pip install -r requirements-dev.txt
 #
 # Tools: exact versions, updated by Dependabot.
-ruff==0.17.5
+ruff==0.17.6
 mypy==2.4.1
 
 # Libraries: the versions of the Alpine 3.24 packages the images install
