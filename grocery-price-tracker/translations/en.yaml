@@ -1,0 +1,34 @@
+configuration:
+  postcode_my:
+    name: Postcode (Malaysia)
+    description: Your 5-digit Malaysian postcode, used by the Malaysian vendors that price by location. Leave empty if you only shop in Singapore. A vendor can override it in the panel.
+  postcode_sg:
+    name: Postcode (Singapore)
+    description: Your 6-digit Singapore postal code, used by the Singapore vendors that price by location. Leave empty if you only shop in Malaysia.
+  price_parse_days:
+    name: Parse prices every (days)
+    description: How often every tracked product URL is read again (1-30, default 7). The checks are spread over the period so no shop is asked many times at once. "Check now" in the panel always works.
+  validity_check_hour:
+    name: Validity check hour
+    description: Hour of the day (0-23) for the daily check that every vendor can still be read and that failed product URLs work again.
+  pricecatcher:
+    name: KPDN PriceCatcher import
+    description: Import Malaysia's official supermarket and hypermarket prices (data.gov.my, CC BY 4.0) for the areas you choose in the panel.
+  pricecatcher_hour:
+    name: PriceCatcher import hour
+    description: Hour of the day (0-23) for the daily PriceCatcher import. data.gov.my publishes new prices around noon.
+  history_days:
+    name: Keep price history (days)
+    description: Older price history is deleted (30-730 days).
+  db_location:
+    name: Database location
+    description: data keeps the SQLite database in the app's own storage (included in its backups). share puts it in /share/grocery-price-tracker so other tools can read it. Takes effect after a restart.
+  notify_on_failure:
+    name: Failure notifications
+    description: Notify when an import fails.
+  notify_on_price_drop:
+    name: Price-drop notifications
+    description: Notify when an item reaches its target price at any vendor.
+  log_level:
+    name: Log level
+    description: How much the app writes to its log - trace, debug, info (default), notice, warning, error or fatal. Applies without a restart.

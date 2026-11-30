@@ -1,0 +1,198 @@
+"""Checks: validity states, the 7-day schedule, price-drop notices and custom URLs."""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
+
+import checker
+import net
+from db import Offer, Vendor
+from helpers import NOW, FakeTransport, fixture, memory_db, polite
+from structured import ParseError, ProductData
+from vendors import PRESETS, Health
+
+
+class FakeAdapter:
+    """Answers what the test says, per URL."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, ProductData | Exception] = {}
+        self.health = Health("ok", "fine")
+
+    def search(self, client: net.Polite, vendor: Vendor, query: str) -> list[ProductData]:
+        del client, vendor, query
+        return []
+
+    def fetch(self, client: net.Polite, vendor: Vendor, url: str) -> ProductData:
+        del client, vendor
+        answer = self.answers[url]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def probe(self, client: net.Polite, vendor: Vendor) -> Health:
+        del client, vendor
+        return self.health
+
+
+class CheckerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = memory_db()
+        self.addCleanup(self.db.close)
+        self.db.seed_vendors(PRESETS)
+        self.vendor = next(v for v in self.db.vendors() if v.key == "cold-storage")
+        self.adapter = FakeAdapter()
+        self.sent: list[tuple[str, str]] = []
+        self.now = NOW
+        self.checker = checker.Checker(
+            self.db,
+            polite(FakeTransport()),
+            parse_days=lambda: 7,
+            notify_drop=lambda title, message: self.sent.append((title, message)),
+            clock=lambda: self.now,
+            rng=random.Random(1),  # noqa: S311 - scheduling jitter
+            adapter_for=lambda _vendor: self.adapter,
+        )
+        self.url = "https://coldstorage.com.sg/product/milk-1l"
+        self.item = self.db.add_item("Milk", target_price=5.0)
+        self.offer = self.db.add_offer(self.vendor.id, self.url, item_id=self.item, next_check=NOW.isoformat())
+
+    def check(self) -> checker.CheckResult:
+        offer = self.db.offer(self.offer)
+        assert offer is not None
+        return self.checker.check_offer(offer, self.vendor)
+
+    def saved(self) -> Offer:
+        offer = self.db.offer(self.offer)
+        assert offer is not None
+        return offer
+
+    def test_a_good_check_schedules_the_next_one_about_a_week_later(self) -> None:
+        self.adapter.answers[self.url] = ProductData(title="Milk 1L", price=5.5, method="next-rsc")
+        result = self.check()
+        offer = self.saved()
+        self.assertTrue(result.ok)
+        self.assertEqual((offer.status, offer.valid, offer.price, offer.unit_label), ("ok", True, 5.5, "L"))
+        assert offer.next_check is not None
+        days = (dt.datetime.fromisoformat(offer.next_check) - NOW).total_seconds() / 86400
+        self.assertTrue(7 * 0.9 <= days <= 7 * 1.1, days)
+        self.assertIsNotNone(offer.last_changed)
+
+    def test_failures_are_named_and_retried_next_day(self) -> None:
+        cases = (
+            (net.Blocked("robots.txt says no"), "blocked"),
+            (net.Gone("404"), "gone"),
+            (net.NetError("timeout"), "down"),
+            (ParseError("no data"), "changed"),
+        )
+        for error, status in cases:
+            with self.subTest(status=status):
+                self.adapter.answers[self.url] = error
+                self.check()
+                offer = self.saved()
+                self.assertEqual((offer.status, offer.valid), (status, False))
+                assert offer.next_check is not None
+                self.assertEqual(dt.datetime.fromisoformat(offer.next_check) - NOW, dt.timedelta(hours=24))
+
+    def test_a_rate_limit_waits_as_long_as_the_site_asked(self) -> None:
+        self.adapter.answers[self.url] = net.RateLimited("slow down", 3600)
+        self.check()
+        offer = self.saved()
+        assert offer.next_check is not None
+        self.assertEqual(dt.datetime.fromisoformat(offer.next_check) - NOW, dt.timedelta(hours=1))
+
+    def test_last_changed_moves_only_when_the_price_does(self) -> None:
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5)
+        self.check()
+        first = self.saved().last_changed
+        self.now = NOW + dt.timedelta(days=7)
+        self.check()
+        self.assertEqual(self.saved().last_changed, first)
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.2)
+        self.check()
+        self.assertNotEqual(self.saved().last_changed, first)
+
+    def test_a_drop_to_the_target_notifies_once(self) -> None:
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5, currency="SGD")
+        self.check()
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=4.9, currency="SGD")
+        self.check()
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=4.8, currency="SGD")
+        self.check()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("S$ 4.90", self.sent[0][1])
+
+    def test_run_due_checks_only_due_offers(self) -> None:
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5)
+        self.assertEqual(self.checker.run_due(), (1, 1, 0))
+        self.assertEqual(self.checker.run_due(), (0, 0, 0))  # next one is a week away
+
+    def test_the_schedule_is_spread_over_one_period(self) -> None:
+        ids = list(range(1, 15))
+        spread = checker.spread(ids, 7, NOW, random.Random(2))  # noqa: S311 - scheduling jitter
+        moments = sorted(dt.datetime.fromisoformat(when) for _id, when in spread)
+        self.assertEqual(len(spread), 14)
+        self.assertGreaterEqual(moments[0], NOW)
+        self.assertLessEqual(moments[-1], NOW + dt.timedelta(days=7))
+        per_day = [
+            sum(1 for m in moments if NOW + dt.timedelta(days=d) <= m < NOW + dt.timedelta(days=d + 1))
+            for d in range(7)
+        ]
+        self.assertEqual(per_day, [2] * 7)  # each offer once, evenly
+
+    def test_validity_probes_vendors_and_retries_failed_offers(self) -> None:
+        self.adapter.answers[self.url] = net.NetError("down")
+        self.check()
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5)
+        health = self.checker.validity()
+        self.assertEqual(health[self.vendor.id].status, "ok")
+        self.assertEqual(self.saved().status, "ok")
+        vendor = self.db.vendor(self.vendor.id)
+        assert vendor is not None
+        self.assertEqual(vendor.status, "ok")
+
+
+class CustomUrlTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = memory_db()
+        self.addCleanup(self.db.close)
+        self.db.seed_vendors(PRESETS)
+        self.transport = FakeTransport()
+        self.checker = checker.Checker(self.db, polite(self.transport), parse_days=lambda: 7, clock=lambda: NOW)
+
+    def test_a_known_host_uses_its_vendor(self) -> None:
+        url = "https://www.fairprice.com.sg/product/supreme-gold-1121-basmati-rice-5kg-13194415"
+        self.transport.add(url, fixture("fairprice_product.html"))
+        result = self.checker.check_url(url)
+        assert result.product is not None
+        self.assertEqual((result.vendor_name, result.product.price, result.unit_label), ("FairPrice", 17.2, "100 g"))
+
+    def test_an_unknown_host_is_read_and_saved_as_a_custom_vendor(self) -> None:
+        url = "https://shop.example.sg/item/tea"
+        self.transport.add(url, '<meta property="product:price:amount" content="3.20"><title>Tea</title>')
+        result = self.checker.check_url(url)
+        self.assertTrue(result.ok)
+        offer_id = self.checker.save_url(url, None, result)
+        offer = self.db.offer(offer_id)
+        assert offer is not None
+        vendor = self.db.vendor(offer.vendor_id)
+        assert vendor is not None
+        self.assertEqual(
+            (vendor.country, vendor.currency, vendor.preset, offer.custom, offer.price), ("SG", "SGD", False, True, 3.2)
+        )
+
+    def test_robots_denial_is_reported(self) -> None:
+        url = "https://shop.example.com/api/item/1"
+        self.transport.add("https://shop.example.com/robots.txt", "User-agent: *\nDisallow: /api/\n")
+        result = self.checker.check_url(url)
+        self.assertEqual(result.status, "blocked")
+
+
+if __name__ == "__main__":
+    unittest.main()

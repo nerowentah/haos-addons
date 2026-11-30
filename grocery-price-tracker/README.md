@@ -1,0 +1,26 @@
+# Grocery Price Tracker
+
+![Supports aarch64 Architecture](https://img.shields.io/badge/aarch64-yes-green.svg)
+![Supports amd64 Architecture](https://img.shields.io/badge/amd64-yes-green.svg)
+
+Compare **grocery prices across Malaysian and Singapore supermarkets** and see the cheapest store to buy from. The app keeps a tracking list, the product URLs of each vendor and your home inventory in a local SQLite database.
+
+## Features
+
+- **Seven vendors built in:** Lotus's, Village Grocer, Jaya Grocer and AEON (myAEON2go) in Malaysia, and FairPrice, Cold Storage and Sheng Siong in Singapore. You can add any other shop with a product page URL.
+- **KPDN PriceCatcher:** Malaysia's official supermarket and hypermarket prices for the districts you choose.
+- **APIs and structured data, not page layouts.** The app reads Shopify's JSON, the Sheng Siong app API, schema.org JSON-LD and Next.js page data, so a redesign rarely breaks it.
+- **Cheapest to buy:** the cheapest vendor for each item, a cheapest split across stores, and the best single store with what it is missing. Prices are compared per pack size (unit price) and per currency.
+- **Tracking list, product URLs and home inventory** in one panel, each with add, edit and delete. A product URL shows whether it is still valid and when its price last changed. An inventory row that runs low adds its item to the shopping list.
+- **Check any URL:** paste a product page to read it now, then save it to track it.
+- **Polite by design.** Prices are parsed every 7 days by default and spread over the week. The app obeys robots.txt, keeps 5 seconds between requests to a shop and backs off when asked. A site that blocks automated access is shown as **Blocked**; the app never tries to get past it.
+
+## Install
+
+[![Add repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fnerowentah%2Fhaos-addons)
+
+1. Add the repository above.
+2. Install **Grocery Price Tracker**, set your postcode in **Configuration** and start the app.
+3. Open **Grocery Prices** from the sidebar.
+
+Full documentation is in the app's **Documentation** tab, or in [DOCS.md](DOCS.md). See the [changelog](CHANGELOG.md) for the release history.

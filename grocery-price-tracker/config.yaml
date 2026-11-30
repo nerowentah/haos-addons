@@ -1,0 +1,48 @@
+name: "Grocery Price Tracker"
+version: "0.1.0"
+slug: "grocery_price_tracker"
+description: >-
+  Compare grocery prices across Malaysian and Singapore supermarkets (Lotus's,
+  Village Grocer, Jaya Grocer, AEON, FairPrice, Cold Storage, Sheng Siong and
+  KPDN PriceCatcher): a tracking list with a price matrix, the cheapest store
+  to buy from, product URLs with validity checks and a home inventory, kept
+  in a local SQLite database.
+url: "https://github.com/nerowentah/haos-addons/tree/main/grocery-price-tracker"
+image: "ghcr.io/nerowentah/grocery-price-tracker"
+arch:
+  - aarch64
+  - amd64
+init: false
+ingress: true
+panel_icon: mdi:cart
+panel_title: Grocery Prices
+hassio_api: true
+homeassistant_api: true
+map:
+  - type: share
+    read_only: false
+backup_pre: python3 /app/db.py --checkpoint
+options:
+  postcode_my: ""
+  postcode_sg: ""
+  price_parse_days: 7
+  validity_check_hour: 4
+  pricecatcher: true
+  pricecatcher_hour: 13
+  history_days: 180
+  db_location: data
+  notify_on_failure: true
+  notify_on_price_drop: true
+  log_level: info
+schema:
+  postcode_my: match(^(\d{5})?$)?
+  postcode_sg: match(^(\d{6})?$)?
+  price_parse_days: int(1,30)
+  validity_check_hour: int(0,23)
+  pricecatcher: bool
+  pricecatcher_hour: int(0,23)
+  history_days: int(30,730)
+  db_location: list(data|share)
+  notify_on_failure: bool
+  notify_on_price_drop: bool
+  log_level: list(trace|debug|info|notice|warning|error|fatal)?

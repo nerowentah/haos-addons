@@ -46,6 +46,8 @@ jobs:
             image: ghcr.io/nerowentah/api-key-manager
           - app: cloudflare-tunnel
             image: ghcr.io/nerowentah/cloudflare-tunnel
+          - app: grocery-price-tracker
+            image: ghcr.io/nerowentah/grocery-price-tracker
           - app: lg-webos-devmode-mgmt
             image: ghcr.io/nerowentah/lg-webos-auto-renew
           - app: mobile-device-manager

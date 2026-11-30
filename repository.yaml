@@ -4,5 +4,6 @@ maintainer: nerowentah
 description: >-
   Home Assistant OS apps: TNB and Ranhill SAJ bill checkers, LG webOS
   Developer Mode renewal, Companion app device cleanup, API key review,
-  Cloudflare Tunnel, an SSL certificate manager and a storage optimizer
-  (TM Unifi bill checker planned).
+  Cloudflare Tunnel, an SSL certificate manager, a storage optimizer and a
+  grocery price tracker for Malaysia and Singapore (TM Unifi bill checker
+  planned).

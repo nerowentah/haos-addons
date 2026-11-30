@@ -1,0 +1,215 @@
+"""The panel: every section renders, the CRUD forms work end to end, and bad input comes back as a message."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
+
+import config
+import main
+import store
+import webui
+from checker import CheckResult
+from helpers import NOW, STORED, FakeSupervisor, FakeTransport, fixture, memory_db, polite
+from structured import ProductData
+
+
+def walk(node: object) -> list[dict[str, object]]:
+    """Every mapping in the view model."""
+
+    out: list[dict[str, object]] = []
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            out.append(current)
+            stack.extend(current.values())
+        elif isinstance(current, list):
+            stack.extend(current)
+    return out
+
+
+class PanelTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.supervisor = FakeSupervisor()
+        self.db = memory_db()
+        self.addCleanup(self.db.close)
+        self.transport = FakeTransport()
+        self.app = main.App(
+            config.load_config(STORED),
+            self.supervisor,
+            store.Store(Path(tmp.name) / "state.json"),
+            self.db,
+            dict(STORED),
+            client=polite(self.transport),
+            clock=lambda: NOW,
+        )
+        self.app.refresh_phones()
+
+    def act(self, action_id: str, **args: object) -> str | None:
+        return self.app.panel_action(action_id, webui.PanelArgs(args))
+
+    def run_jobs(self) -> None:
+        while not self.app.jobs.empty():
+            label, job = self.app.jobs.get()
+            self.app.run_job(label, job)
+
+    def state(self) -> dict[str, object]:
+        model = self.app.panel_state()
+        json.dumps(model)  # what the page receives
+        return model
+
+    def test_an_empty_database_renders_every_section(self) -> None:
+        sections = self.state()["sections"]
+        assert isinstance(sections, list)
+        titles = [s["title"] for s in sections]
+        self.assertEqual(
+            titles,
+            ["Overview", "Cheapest to buy", "Tracking list", "Product URLs", "Home inventory", "Vendors & sources"],
+        )
+
+    def test_every_action_in_the_page_is_handled(self) -> None:
+        self.act("item.add", name="Milk", to_buy_qty="2", target_price="")
+        actions = {d["id"] for d in walk(self.state()) if "form" in d and "submit" in d}
+        unknown = []
+        for action_id in actions:
+            try:
+                self.act(str(action_id))
+            except webui.PanelError as err:
+                if "Unknown action" in str(err):
+                    unknown.append(action_id)
+        self.assertEqual(unknown, [])
+
+    def test_item_crud(self) -> None:
+        self.act("item.add", name="Fresh milk", size="1L", target_price="6.50", to_buy_qty="2")
+        item = self.db.items()[0]
+        self.assertEqual((item.name, item.target_price, item.to_buy_qty), ("Fresh milk", 6.5, 2))
+        self.act("item.edit", id=str(item.id), name="Milk", to_buy_qty="0")
+        self.assertEqual(self.db.items()[0].name, "Milk")
+        self.act("item.show", id=str(item.id))
+        cards = [c.get("id") for c in walk(self.state())]
+        self.assertIn(f"item-{item.id}", cards)
+        self.act("item.delete", id=str(item.id))
+        self.assertEqual(self.db.items(), [])
+
+    def test_bad_input_is_a_message(self) -> None:
+        for action_id, args in (
+            ("item.add", {"name": ""}),
+            ("item.add", {"name": "x", "target_price": "cheap"}),
+            ("item.edit", {"id": "../1", "name": "x"}),
+            ("offer.add", {"url": "http://shop.example/p"}),
+            ("offer.add", {"url": "https://not-a-vendor.example/p"}),
+            ("inv.add", {"name": "Eggs", "qty": "-1"}),
+            ("inv.add", {"name": "Eggs", "qty": "1", "expiry": "tomorrow"}),
+            ("area.add", {"area": "Atlantis|"}),
+            ("nope", {}),
+        ):
+            with self.subTest(action=action_id, args=args), self.assertRaises(webui.PanelError):
+                self.act(action_id, **args)
+
+    def test_product_url_flow(self) -> None:
+        url = "https://www.fairprice.com.sg/product/supreme-gold-1121-basmati-rice-5kg-13194415"
+        self.transport.add(url, fixture("fairprice_product.html"))
+        self.act("item.add", name="Rice 5kg", to_buy_qty="1")
+        item = self.db.items()[0]
+        self.act("offer.add", url=url, item_id=str(item.id))
+        self.run_jobs()
+        offer = self.db.offers()[0]
+        self.assertEqual((offer.price, offer.valid, offer.currency), (17.2, True, "SGD"))
+        cheapest = [d for d in walk(self.state()) if d.get("id") == "basket-SGD"]
+        self.assertEqual(len(cheapest), 1)
+        self.act("offer.delete", id=str(offer.id))
+        self.assertEqual(self.db.offers(), [])
+
+    def test_custom_url_check_then_save(self) -> None:
+        url = "https://shop.example.com/p/tea"
+        self.transport.add(url, '<meta property="product:price:amount" content="4.20"><title>Tea 20s</title>')
+        self.act("url.check", url=url)
+        self.run_jobs()
+        assert self.app.url_result is not None
+        self.assertTrue(self.app.url_result.result.ok)
+        badges = [d for d in walk(self.state()) if d.get("id") == "custom-url"]
+        self.assertEqual(badges[0]["badge"], webui.badge("Price found", "ok"))
+        self.act("url.save", url=url)
+        self.assertEqual(self.db.offers()[0].price, 4.2)
+        self.assertIsNone(self.app.url_result)
+
+    def test_saving_needs_a_fresh_check(self) -> None:
+        self.app.url_result = main.UrlResult("https://a.example/p", CheckResult("ok", "", ProductData(price=1.0)), 0)
+        with self.assertRaises(webui.PanelError):
+            self.act("url.save", url="https://b.example/p")
+
+    def test_inventory_crud_and_restock(self) -> None:
+        self.act("item.add", name="Eggs")
+        item = self.db.items()[0]
+        self.act(
+            "inv.add",
+            name="Eggs tray",
+            item_id=str(item.id),
+            qty="2",
+            unit="pcs",
+            location="Fridge",
+            expiry="2026-03-11",
+            min_qty="10",
+        )
+        row = self.db.inventory()[0]
+        self.act("inv.adjust", id=str(row.id), delta="-1")
+        self.assertEqual(self.db.inventory()[0].qty, 1)
+        wanted = next(d for d in walk(self.state()) if d.get("id") == "cheapest-items")
+        rows = json.loads(json.dumps(wanted["table"]))["rows"]
+        self.assertEqual(rows[0]["cells"]["need"]["text"], "9")
+        self.act("inv.edit", id=str(row.id), name="Eggs", qty="12", location="Fridge", min_qty="10")
+        self.act("inv.delete", id=str(row.id))
+        self.assertEqual(self.db.inventory(), [])
+
+    def test_vendor_edit_toggle_and_custom_vendor(self) -> None:
+        village = next(v for v in self.db.vendors() if v.key == "village-grocer")
+        self.act(
+            "vendor.edit",
+            id=str(village.id),
+            name="Village Grocer",
+            outlet="https://vgo.bites.com.my",
+            postcode="",
+            enabled=True,
+        )
+        saved = self.db.vendor(village.id)
+        assert saved is not None
+        self.assertEqual(saved.outlet, "https://vgo.bites.com.my")
+        with self.assertRaises(webui.PanelError):
+            self.act("vendor.edit", id=str(village.id), name="x", outlet="https://evil.example")
+        self.app.panel_toggle(f"vendor:{village.id}", False)
+        saved = self.db.vendor(village.id)
+        assert saved is not None
+        self.assertFalse(saved.enabled)
+        self.act("vendor.add", name="Shop", url="https://shop.example", country="MY", adapter="shopify")
+        custom = next(v for v in self.db.vendors() if v.name == "Shop")
+        self.act("vendor.delete", id=str(custom.id))
+        with self.assertRaises(webui.PanelError):
+            self.act("vendor.delete", id=str(village.id))
+
+    def test_option_toggles_write_options(self) -> None:
+        self.app.panel_toggle("opt:notify_on_price_drop", False)
+        self.assertFalse(self.supervisor.written[-1]["notify_on_price_drop"])
+        with self.assertRaises(webui.PanelError):
+            self.app.panel_toggle("opt:unknown", True)
+
+    def test_typeahead_sources(self) -> None:
+        self.act("item.add", name="Fresh milk", brand="Example")
+        self.assertEqual(self.app.panel_options("items", "milk")[0]["label"], "Fresh milk")
+        self.assertEqual(self.app.panel_options("nope", "x"), [])
+
+    def test_a_job_runs_only_once_at_a_time(self) -> None:
+        self.act("run.due")
+        with self.assertRaises(webui.PanelError):
+            self.act("run.due")
+
+
+if __name__ == "__main__":
+    unittest.main()

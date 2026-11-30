@@ -19,6 +19,7 @@ reproduce. Leave out real tokens, passwords, account numbers and hostnames.
 | `/ssl`, read-write (certificates and private keys) | Cloudflare Tunnel, SSL Cert Manager |
 | Cloudflare tunnel token or API token | Cloudflare Tunnel, SSL Cert Manager |
 | Portal sign-in details and session tokens | TNB Usage Checker, LG webOS DevMode Mgmt |
+| `/share`, read-write (its own SQLite database, only when `db_location: share`) | Grocery Price Tracker |
 
 ## Trust boundaries
 
@@ -32,6 +33,9 @@ reproduce. Leave out real tokens, passwords, account numbers and hostnames.
 3. **App to the Internet.** Outbound calls use HTTPS with certificate
    verification. Pages and API replies from Cloudflare, Let's Encrypt and the
    utility portals are parsed as untrusted input.
+   Grocery Price Tracker reads public shop pages and APIs only: it obeys
+   robots.txt, spaces its requests, never sends sign-in details and stores
+   no part of a refused answer (a bot-protection page can echo the client's IP).
 4. **App to disk.** State lives in `/data`. Files with secrets are written
    with owner-only permissions and replaced atomically. Secrets given as
    `!secret` references stay references in the stored options.
