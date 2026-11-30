@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- The **Recent runs** table is removed from the overview.
+
 ## 0.4.0
 
 - **Price comparison matrix**, laid out like a price-comparison site: one row per item, a green **Cheapest!** column (price, store and area) and then every store side by side. In each row the cheapest store is tinted green and the dearest red (compared in your display currency with the day's exchange rate). **N/A** marks a store without that item, and **promo** marks a promotion price. The item and cheapest columns stay in place while the stores scroll sideways, and the table ends with when it was last updated.
