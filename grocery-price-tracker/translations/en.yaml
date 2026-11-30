@@ -23,6 +23,15 @@ configuration:
   db_location:
     name: Database location
     description: data keeps the SQLite database in the app's own storage (included in its backups). share puts it in /share/grocery-price-tracker so other tools can read it. Takes effect after a restart.
+  fx:
+    name: Daily exchange rate
+    description: Fetch the SGD/MYR rate once a day (a free aggregated market rate, with the ECB and Bank Negara Malaysia as fallbacks) so every price is also shown converted, and the cheapest anywhere can be found across both countries.
+  fx_hour:
+    name: Exchange rate hour
+    description: Hour of the day (0-23) for the exchange rate update.
+  display_currency:
+    name: Compare in
+    description: The currency for the cross-country comparison (cheapest anywhere) and the converted prices. MYR or SGD.
   notify_on_failure:
     name: Failure notifications
     description: Notify when an import fails.

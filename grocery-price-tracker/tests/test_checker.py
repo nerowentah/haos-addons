@@ -1,4 +1,4 @@
-"""Checks: validity states, the 7-day schedule, price-drop notices and custom URLs."""
+"""Checks: validity states, the 7-day schedule, price-drop notices, pasted URLs and each store's currency."""
 
 from __future__ import annotations
 
@@ -198,7 +198,9 @@ class ManualAndBulkTest(unittest.TestCase):
         self.assertEqual((offer.manual, offer.valid, offer.price, offer.parse_method), (True, True, 4.5, "manual"))
 
 
-class CustomUrlTest(unittest.TestCase):
+class CurrencyTest(unittest.TestCase):
+    """A price is in the currency of its store's country, whatever the page says."""
+
     def setUp(self) -> None:
         self.db = memory_db()
         self.addCleanup(self.db.close)
@@ -209,29 +211,61 @@ class CustomUrlTest(unittest.TestCase):
     def test_a_known_host_uses_its_vendor(self) -> None:
         url = "https://www.fairprice.com.sg/product/supreme-gold-1121-basmati-rice-5kg-13194415"
         self.transport.add(url, fixture("fairprice_product.html"))
-        result = self.checker.check_url(url)
+        fairprice = next(v for v in self.db.vendors() if v.key == "fairprice")
+        result = self.checker.read(fairprice, url)
         assert result.product is not None
         self.assertEqual((result.vendor_name, result.product.price, result.unit_label), ("FairPrice", 17.2, "100 g"))
 
-    def test_an_unknown_host_is_read_and_saved_as_a_custom_vendor(self) -> None:
-        url = "https://shop.example.sg/item/tea"
-        self.transport.add(url, '<meta property="product:price:amount" content="3.20"><title>Tea</title>')
-        result = self.checker.check_url(url)
-        self.assertTrue(result.ok)
-        offer_id = self.checker.save_url(url, None, result)
+    def test_a_malaysian_store_stays_in_ringgit_when_its_page_says_sgd(self) -> None:
+        jaya = next(v for v in self.db.vendors() if v.key == "jaya-grocer")
+        adapter = FakeAdapter()
+        url = "https://www.jayagrocer.com/products/milk-1l"
+        adapter.answers[url] = ProductData(title="Milk 1L", price=7.49, currency="SGD", method="shopify-js")
+        reader = checker.Checker(
+            self.db, polite(self.transport), parse_days=lambda: 7, clock=lambda: NOW, adapter_for=lambda _v: adapter
+        )
+        offer_id = self.db.add_offer(jaya.id, url)
         offer = self.db.offer(offer_id)
         assert offer is not None
+        reader.check_offer(offer, jaya)
+        saved = self.db.offer(offer_id)
+        assert saved is not None
+        self.assertEqual((saved.price, saved.currency), (7.49, "MYR"))
+
+    def test_an_unknown_sg_host_becomes_a_singapore_vendor(self) -> None:
+        url = "https://shop.example.sg/item/tea"
+        self.transport.add(url, '<meta property="product:price:amount" content="3.20"><title>Tea</title>')
+        added, read, _dups, problems = self.checker.add_urls([url], None)
+        self.assertEqual((added, read, problems), (1, 1, []))
+        offer = self.db.offers()[0]
         vendor = self.db.vendor(offer.vendor_id)
         assert vendor is not None
-        self.assertEqual(
-            (vendor.country, vendor.currency, vendor.preset, offer.custom, offer.price), ("SG", "SGD", False, True, 3.2)
+        self.assertEqual((vendor.country, vendor.currency, vendor.preset, offer.currency), ("SG", "SGD", False, "SGD"))
+
+    def test_a_dot_com_shop_takes_its_country_from_the_page_currency(self) -> None:
+        url = "https://shop.example.com/item/tea"
+        self.transport.add(
+            url,
+            '<meta property="product:price:amount" content="3.20">'
+            '<meta property="product:price:currency" content="SGD"><title>Tea</title>',
         )
+        self.checker.add_urls([url], None)
+        offer = self.db.offers()[0]
+        vendor = self.db.vendor(offer.vendor_id)
+        assert vendor is not None
+        self.assertEqual((vendor.country, offer.currency), ("SG", "SGD"))
 
     def test_robots_denial_is_reported(self) -> None:
         url = "https://shop.example.com/api/item/1"
         self.transport.add("https://shop.example.com/robots.txt", "User-agent: *\nDisallow: /api/\n")
-        result = self.checker.check_url(url)
-        self.assertEqual(result.status, "blocked")
+        _added, read, _dups, problems = self.checker.add_urls([url], None)
+        self.assertEqual(read, 0)
+        self.assertIn("robots.txt", problems[0])
+
+    def test_country_of_host(self) -> None:
+        self.assertEqual(checker.country_of_host("www.lotuss.com.my"), "MY")
+        self.assertEqual(checker.country_of_host("shop.example.sg"), "SG")
+        self.assertEqual(checker.country_of_host("www.jayagrocer.com"), "")
 
 
 if __name__ == "__main__":

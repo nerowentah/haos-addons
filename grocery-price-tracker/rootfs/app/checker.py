@@ -5,8 +5,11 @@
 * Once a day every enabled vendor is probed (robots.txt, its search or product
   pages) and offers whose last check failed are tried again: that is what the
   panel's *valid* column and the vendor badges show.
-* ``check_url`` reads any https:// product page straight away (the same
-  robots.txt and spacing rules apply) and can then be saved and tracked.
+* Pasted product URLs (``add_urls``) are read straight away with the same
+  robots.txt and spacing rules; a site that is not a vendor yet becomes a
+  custom vendor.
+* A price is always in the currency of its store's country (a page that claims
+  another currency is not believed: shop systems often report their base one).
 """
 
 from __future__ import annotations
@@ -51,6 +54,16 @@ class CheckResult:
     @property
     def ok(self) -> bool:
         return self.product is not None
+
+
+def country_of_host(host: str) -> str:
+    """MY or SG from a shop's address (``.my`` / ``.sg`` domains); "" when the address does not say."""
+
+    host = host.lower().rstrip(".")
+    for country in CURRENCY:
+        if host.endswith("." + country.lower()):
+            return country
+    return ""
 
 
 def iso(moment: dt.datetime) -> str:
@@ -140,9 +153,7 @@ class Checker:
         if not product.ok:
             return CheckResult("changed", "The page has no price any more", vendor_name=vendor.name)
         price, label = unit_for(product)
-        currency = product.currency or vendor.currency
-        if currency and currency not in CURRENCY.values():
-            currency = vendor.currency
+        currency = self._currency(vendor, url, product.currency)
         return CheckResult(
             "ok",
             f"Read with {product.method}",
@@ -151,6 +162,21 @@ class Checker:
             label,
             vendor_name=vendor.name,
         )
+
+    def _currency(self, vendor: Vendor, url: str, claimed: str) -> str:
+        """The store's own currency. A custom shop on a .com address (no country in it) is the one case
+        where the page's MYR/SGD is taken as the hint for which country it is in."""
+
+        if not claimed or claimed == vendor.currency:
+            return vendor.currency
+        host = urlsplit(url).hostname or ""
+        if not vendor.preset and vendor.id and not country_of_host(host) and claimed in CURRENCY.values():
+            country = next(c for c, cur in CURRENCY.items() if cur == claimed)
+            self.db.set_vendor_country(vendor.id, country)
+            _LOGGER.info("%s sells in %s: it is now listed as a %s shop", vendor.name, claimed, country)
+            return claimed
+        _LOGGER.debug("%s says %s; using %s (the store's country)", url, claimed, vendor.currency)
+        return vendor.currency
 
     def check_offer(self, offer: Offer, vendor: Vendor) -> CheckResult:
         """Check one tracked offer and save what was found."""
@@ -291,7 +317,7 @@ class Checker:
         """A not-yet-saved vendor for a site that is not in the list (product-page reader)."""
 
         host = (urlsplit(url).hostname or "").lower()
-        country = "SG" if host.endswith(".sg") else "MY"
+        country = country_of_host(host) or "MY"
         return Vendor(
             id=0,
             key="custom-" + CUSTOM_KEY.sub("-", host.removeprefix("www.")).strip("-"),
@@ -309,45 +335,6 @@ class Checker:
             can_search=False,
             last_checked=None,
         )
-
-    def check_url(self, url: str) -> CheckResult:
-        """Read any product URL now; a known vendor's adapter when the host matches."""
-
-        vendor = self.vendor_for_url(url)
-        self.client.start_run(10)
-        try:
-            if vendor is None:
-                vendor = self.transient_vendor(url)
-            return self.read(vendor, url)
-        finally:
-            self.client.start_run(None)
-
-    def save_url(self, url: str, item_id: int | None, result: CheckResult) -> int:
-        """Track a checked URL: the matching vendor, or a new custom vendor for its site."""
-
-        vendor = self.vendor_for_new_url(url)
-        offer_id = self.db.add_offer(vendor.id, url, item_id=item_id, custom=True)
-        if result.ok and result.product is not None:
-            product = result.product
-            self.db.record_check(
-                offer_id,
-                status="ok",
-                reason=result.reason,
-                valid=True,
-                next_check=iso(next_check_after(self.clock(), self.parse_days(), self.rng)),
-                title=product.title,
-                price=product.price,
-                regular_price=product.regular_price,
-                currency=product.currency,
-                size=product.size_text,
-                unit_price=result.unit_price,
-                unit_label=result.unit_label,
-                in_stock=product.in_stock,
-                external_id=product.external_id,
-                method=product.method,
-                at=iso(self.clock()),
-            )
-        return offer_id
 
     def vendor_for_new_url(self, url: str) -> Vendor:
         """The vendor a pasted URL belongs to; a new custom vendor for a site that is not in the list."""
