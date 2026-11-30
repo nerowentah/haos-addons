@@ -254,9 +254,42 @@ class PanelTest(unittest.TestCase):
             ],
             0,
         )
-        card = next(d for d in walk(self.state()) if d.get("id") == "search")
+        sections = self.state()["sections"]
+        assert isinstance(sections, list)
+        comparison = next(s for s in sections if s["title"] == "Price comparison")
+        card = next(d for d in walk(comparison) if d.get("id") == "search")  # the results sit under the matrix
         cells = json.loads(json.dumps(card["table"]))["rows"][0]["cells"]
         self.assertEqual(cells["price"]["text"], "RM 7.49")
+        overview = next(s for s in sections if s["title"] == "Overview")
+        self.assertFalse(any(d.get("id") == "search" for d in walk(overview)))
+
+    def test_the_matrix_has_a_search_box_that_matches_items_and_stores(self) -> None:
+        item = self.db.add_item("Fresh milk", brand="Example", size="1L", category="Dairy")
+        jaya = next(v for v in self.db.vendors() if v.key == "jaya-grocer")
+        offer = self.db.add_offer(jaya.id, "https://www.jayagrocer.com/products/milk", item_id=item)
+        self.db.record_check(
+            offer, status="ok", reason="", valid=True, next_check=NOW.isoformat(), price=7.49, currency="MYR"
+        )
+        card = next(d for d in walk(self.state()) if d.get("id") == "items")
+        model = json.loads(json.dumps(card["table"]))
+        self.assertEqual(model["search_action"], "search.run")
+        self.assertTrue(model["search"])
+        text = model["rows"][0]["search"]
+        for word in ("Fresh milk", "Example", "1L", "Dairy", "Jaya Grocer"):
+            self.assertIn(word, text)
+        self.assertNotIn("7.49", text)
+
+    def test_tracking_a_search_result_without_an_item_makes_one(self) -> None:
+        jaya = next(v for v in self.db.vendors() if v.key == "jaya-grocer")
+        url = "https://www.jayagrocer.com/products/example-oat-milk-1l"
+        self.act("search.link", vendor_id=str(jaya.id), url=url, title="Example Oat Milk 1L", item_id="")
+        item = self.db.items()[0]
+        self.assertEqual((item.name, item.size), ("Example Oat Milk 1L", "1 L"))
+        self.assertEqual(self.db.offers()[0].item_id, item.id)
+        other = self.db.add_item("Oat milk")
+        self.act("search.link", vendor_id=str(jaya.id), url=url + "-2", title="x", item_id=str(other))
+        self.assertEqual(len(self.db.items()), 2)
+        self.assertEqual(self.db.offers(item_id=other)[0].url, url + "-2")
 
     def test_the_exchange_rate_converts_both_ways(self) -> None:
         self.db.add_rate(Rate("2026-03-09", "SGD", "MYR", 3.2, "test"))

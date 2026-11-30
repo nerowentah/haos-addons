@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import compare
+import units
 from db import COUNTRIES, CURRENCY, SYMBOL, DatabaseError, InventoryRow, Item, Offer, Vendor, VendorSpec
 from fx import KEEP_DAYS, Rates
 from pricecatcher import PREMISE_TYPES
@@ -290,8 +291,12 @@ def state(app: App) -> dict[str, object]:
     rates = app.rates if app.config.fx else None
     view = View(app, prices, rates, app.config.display_currency)
     sections = [
-        {"title": "Overview", "icon": "mdi:cart", "cards": _overview_cards(view, baskets, offers, vendors, by_vendor)},
-        {"title": "Price comparison", "icon": "mdi:format-list-checks", "cards": _matrix_cards(view, vendors)},
+        {"title": "Overview", "icon": "mdi:cart", "cards": _overview_cards(view, baskets, offers, vendors)},
+        {
+            "title": "Price comparison",
+            "icon": "mdi:format-list-checks",
+            "cards": _matrix_cards(view, vendors, by_vendor),
+        },
         {"title": "Cheapest to buy", "icon": "mdi:basket", "cards": _cheapest_cards(view, baskets)},
         {
             "title": "Product URLs",
@@ -347,7 +352,6 @@ def _overview_cards(
     baskets: Sequence[compare.Basket],
     offers: Sequence[Offer],
     vendors: Sequence[Vendor],
-    by_vendor: dict[int, Vendor],
 ) -> list[dict[str, object]]:
     app = view.app
     invalid = sum(1 for o in offers if o.valid is False)
@@ -402,10 +406,7 @@ def _overview_cards(
         card["notice"] = notice(f"Not readable right now: {', '.join(blocked)} (see Vendors & sources)", "warn")
     elif view.rates is not None and view.rates.stale(app.clock().astimezone().date()):
         card["notice"] = notice(f"The exchange rate is from {_when(view.rates.day)}; conversions may be off", "warn")
-    cards: list[dict[str, object]] = [card]
-    if app.search_result is not None:
-        cards.append(_search_card(view, by_vendor))
-    return cards
+    return [card]
 
 
 def _search_button() -> dict[str, object]:
@@ -452,9 +453,9 @@ def _search_card(view: View, by_vendor: dict[int, Vendor]) -> dict[str, object]:
                             button(
                                 "search.link",
                                 "Track",
-                                {"vendor_id": str(vendor_id), "url": product.url},
+                                {"vendor_id": str(vendor_id), "url": product.url, "title": product.title[:120]},
                                 icon="mdi:plus",
-                                form=[_item_search()],
+                                form=[_item_search(description="Empty: a new item named after this product")],
                                 form_title=f"Track {product.title[:60]}",
                                 submit="Track",
                             ),
@@ -466,7 +467,7 @@ def _search_card(view: View, by_vendor: dict[int, Vendor]) -> dict[str, object]:
         "wide": True,
         "title": f"Search results: {found.query}" if found else "Search",
         "icon": "mdi:magnify",
-        "subtitle": "Best matches first; 'Track' links a result to a tracking-list item",
+        "subtitle": "From the shops' own search, best matches first; 'Track' adds a result to the price comparison",
         "table": table(
             [
                 column("vendor", "Vendor"),
@@ -639,7 +640,7 @@ def _matrix_cell(
     )
 
 
-def _matrix_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, object]]:
+def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Vendor]) -> list[dict[str, object]]:
     """The price comparison: one row per item, the cheapest first, then every store side by side."""
 
     groups = compare.matrix_columns(view.prices, vendors)
@@ -690,10 +691,12 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, objec
         for index, store in enumerate(groups):
             row = shown[store.group]
             cells[f"s{index}"] = _matrix_cell(view, row, values.get(store.group), low, high)
+        stores = sorted({r.group or r.store for r in entry.rows})
         rows.append(
             table_row(
                 str(item.id),
                 cells,
+                search=" ".join(x for x in (item.name, item.brand, item.size, item.category, *stores) if x),
                 actions=[
                     button("item.show", "Prices", {"id": str(item.id)}, icon="mdi:chart-bar"),
                     _add_urls_button(item),
@@ -757,6 +760,8 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, objec
                 rows,
                 empty="Add the groceries you buy, then paste their store URLs or search the vendors.",
                 note=note,
+                search="Search items or stores; Enter searches the shops",
+                search_action="search.run",
             ),
             "actions": [
                 button(
@@ -766,6 +771,8 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, objec
             ],
         }
     ]
+    if view.app.search_result is not None:
+        cards.append(_search_card(view, by_vendor))
     if view.app.selected_item is not None and view.app.selected_from == "items":
         selected = view.by_item.get(view.app.selected_item)
         if selected is not None:
@@ -1538,7 +1545,12 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
             url = args.url("url")
             if vendor is None or not host_matches(vendor, url):
                 raise PanelError("That search result no longer matches a vendor")
-            offer_id = db.add_offer(vendor.id, url, item_id=_linked_item(app, args))
+            item_id = _linked_item(app, args)
+            if item_id is None:
+                title = args.text("title", max_len=120) or url.rstrip("/").rsplit("/", 1)[-1][:120]
+                size = units.parse_size(title)
+                item_id = db.add_item(title, size=size.label if size else "")
+            offer_id = db.add_offer(vendor.id, url, item_id=item_id)
             app.enqueue(f"Check product URL {offer_id}", lambda: app.job_check_offer(offer_id))
             return f"Tracking it at {vendor.name}"
         # -- items

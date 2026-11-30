@@ -344,6 +344,13 @@ class ViewModelHelpersTest(unittest.TestCase):
         self.assertEqual((col["sticky"], col["fill"]), (True, "best"))
         self.assertEqual(webui.table([col], [], note="Last updated today")["note"], "Last updated today")
 
+    def test_a_table_can_have_a_search_box(self) -> None:
+        row = webui.table_row("1", {"name": "Milk"}, search="Milk Example store")
+        model = webui.table([webui.column("name", "Name")], [row], search="Search items", search_action="search.run")
+        self.assertEqual((model["search"], model["search_action"]), ("Search items", "search.run"))
+        self.assertEqual(model["rows"][0]["search"], "Milk Example store")  # type: ignore[index]
+        self.assertEqual(webui.table([], [])["search"], "")
+
     def test_tables_wrap_plain_cells_and_refuse_unsafe_links(self) -> None:
         row = webui.table_row("1", {"name": "Milk", "price": webui.cell("RM 1", tone="ok")})
         self.assertEqual(row["cells"], {"name": webui.cell("Milk"), "price": webui.cell("RM 1", tone="ok")})

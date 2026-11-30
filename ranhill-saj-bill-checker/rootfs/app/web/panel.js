@@ -397,19 +397,26 @@ function renderAction(item) {
       args.text = text;
     }
     button.disabled = true;
-    pending += 1;
     try {
-      const data = await post("api/action", { id: item.id, args });
-      toast(data.message || `${item.label}: started`);
-    } catch (err) {
-      toast(err.message, true);
+      await runAction(item.id, args, item.label);
     } finally {
-      pending -= 1;
       button.disabled = Boolean(item.disabled);
-      refresh(true);
     }
   });
   return button;
+}
+
+async function runAction(id, args, label) {
+  pending += 1;
+  try {
+    const data = await post("api/action", { id, args });
+    toast(data.message || `${label}: started`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    pending -= 1;
+    refresh(true);
+  }
 }
 
 function cellClass(column, c) {
@@ -457,7 +464,82 @@ function layoutSticky(tableEl) {
   }
 }
 
-function renderTable(table) {
+const tableQueries = {}; // table key -> what was typed in its search box (kept across refreshes, not page loads)
+
+function rowMatches(row, words) {
+  const text = (row.dataset.search || row.textContent || "").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+function applyTableSearch(block) {
+  const input = block.querySelector(".table-search input");
+  const tableEl = block.querySelector("table");
+  if (!input || !tableEl) return;
+  const query = input.value.trim();
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = [...tableEl.tBodies[0].rows];
+  let shown = 0;
+  for (const row of rows) {
+    const match = words.length === 0 || rowMatches(row, words);
+    row.hidden = !match;
+    if (match) shown += 1;
+  }
+  block.querySelector(".table-search-count").textContent = words.length ? `${shown} of ${rows.length}` : `${rows.length}`;
+  block.querySelector(".table-search-clear").hidden = !query;
+  const none = block.querySelector(".table-search-none");
+  none.hidden = !(words.length && shown === 0);
+  const label = none.querySelector(".table-search-none-text");
+  if (label) label.textContent = `Nothing here matches "${query}".`;
+  const shops = none.querySelector("button");
+  if (shops) shops.lastChild.textContent = `Search for "${query}"`;
+  if (tableEl.classList.contains("has-sticky")) layoutSticky(tableEl);
+}
+
+function renderTableSearch(table, key) {
+  const input = h("input", {
+    type: "search",
+    class: "input",
+    placeholder: table.search,
+    "aria-label": table.search,
+    "data-key": key,
+    maxlength: "80",
+    autocomplete: "off",
+  });
+  input.value = tableQueries[key] || "";
+  const run = () => {
+    const query = input.value.trim();
+    if (table.search_action && query) runAction(table.search_action, { q: query }, "Search");
+  };
+  input.addEventListener("input", () => {
+    tableQueries[key] = input.value;
+    applyTableSearch(input.closest(".table-block"));
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      run();
+    } else if (event.key === "Escape" && input.value) {
+      input.value = "";
+      tableQueries[key] = "";
+      applyTableSearch(input.closest(".table-block"));
+    }
+  });
+  const clear = h("button", { class: "btn compact table-search-clear", type: "button", title: "Clear", "aria-label": "Clear the search" }, mdi("mdi:close", "btn-icon"));
+  clear.addEventListener("click", () => {
+    input.value = "";
+    tableQueries[key] = "";
+    applyTableSearch(input.closest(".table-block"));
+    input.focus();
+  });
+  const shops = table.search_action && h("button", { class: "btn", type: "button" }, mdi("mdi:magnify", "btn-icon"), "Search");
+  if (shops) shops.addEventListener("click", run);
+  return [
+    h("div", { class: "table-search" }, mdi("mdi:magnify", "table-search-icon"), input, h("span", { class: "table-search-count" }), clear),
+    h("div", { class: "table-search-none empty", hidden: true }, h("span", { class: "table-search-none-text" }), shops),
+  ];
+}
+
+function renderTable(table, key) {
   const columns = table.columns || [];
   const rows = table.rows || [];
   const hasActions = rows.some((r) => (r.actions || []).length > 0);
@@ -475,21 +557,27 @@ function renderTable(table) {
       rows.map((r) =>
         h(
           "tr",
-          { class: r.tone ? `tone-${r.tone}` : null },
+          { class: r.tone ? `tone-${r.tone}` : null, "data-search": r.search || null },
           columns.map((c) => renderCell((r.cells || {})[c.key], c)),
           hasActions && h("td", { class: "row-actions align-right" }, (r.actions || []).map((a) => renderAction({ ...a, compact: true }))),
         ),
       ),
     ),
   );
-  if (columns.some((c) => c.sticky)) requestAnimationFrame(() => layoutSticky(tableEl));
-  return h(
+  const searchKey = key || table.title || "table";
+  const block = h(
     "div",
     { class: "table-block" },
     table.title && h("div", { class: "table-title" }, table.title),
+    table.search && renderTableSearch(table, searchKey),
     h("div", { class: "table-wrap" }, tableEl),
     table.note && h("div", { class: "table-note" }, table.note),
   );
+  requestAnimationFrame(() => {
+    if (table.search) applyTableSearch(block);
+    else if (columns.some((c) => c.sticky)) layoutSticky(tableEl);
+  });
+  return block;
 }
 
 function renderHero(items) {
@@ -645,7 +733,7 @@ function renderCard(card) {
             h("div", {}, h("div", { class: "stat-label" }, s.label), h("div", { class: "stat-value" }, s.value, s.unit && s.value !== "-" && h("span", { class: "stat-unit" }, s.unit))),
           ),
         ),
-      card.table && renderTable(card.table),
+      card.table && renderTable(card.table, card.id),
     ),
     toggles.length > 0 && renderToggles(card, toggles),
     links.length > 0 &&
@@ -679,11 +767,26 @@ function render(state) {
   document.getElementById("title").textContent = state.title || "";
   document.getElementById("subtitle").textContent = state.subtitle || "";
   const container = document.getElementById("sections");
+  // A table search box being typed in keeps its focus and caret through a re-render.
+  const active = document.activeElement;
+  const typing =
+    active && active.matches && active.matches(".table-search input") ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
   container.replaceChildren(
     ...(state.sections || []).map((section) =>
       h("div", {}, section.title && h("h2", { class: "section-title" }, mdi(section.icon, "section-icon"), section.title), h("div", { class: "grid" }, (section.cards || []).map(renderCard))),
     ),
   );
+  if (typing) {
+    const again = [...container.querySelectorAll(".table-search input")].find((el) => el.dataset.key === typing.key);
+    if (again) {
+      again.focus();
+      try {
+        again.setSelectionRange(typing.start, typing.end);
+      } catch (_err) {
+        // not every input type has a caret
+      }
+    }
+  }
 }
 
 async function refresh(force) {
