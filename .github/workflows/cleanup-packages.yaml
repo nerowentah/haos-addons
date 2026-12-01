@@ -176,7 +176,7 @@ jobs:
           : > found.jsonl
           for name in $(jq -r '.[]' <<< "${CANDIDATES}"); do
             encoded=$(jq -rn --arg n "${name}" '$n | @uri')
-            resp=$(gh api "/user/packages/container/${encoded}" 2>&1) || true
+            resp=$(bash .github/scripts/gh-retry.sh api "/user/packages/container/${encoded}" 2>&1) || true
             if jq -e . >/dev/null 2>&1 <<< "${resp}"; then
               jq -c '{name, version_count, html_url, repository: .repository.full_name}' <<< "${resp}" >> found.jsonl
             else
@@ -240,7 +240,7 @@ jobs:
           while read -r name; do
             encoded=$(jq -rn --arg n "${name}" '$n | @uri')
             echo "Deleting ${name} ..."
-            gh api --silent --method DELETE "/user/packages/container/${encoded}"
+            bash .github/scripts/gh-retry.sh api --silent --method DELETE "/user/packages/container/${encoded}"
           done < <(jq -r '.[].name' orphans.json)
           {
             echo
@@ -270,7 +270,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           while read -r name; do
             encoded=$(jq -rn --arg n "${name}" '$n | @uri')
-            gh api --paginate --slurp "/user/packages/container/${encoded}/versions?per_page=100" \
+            bash .github/scripts/gh-retry.sh api --paginate --slurp "/user/packages/container/${encoded}/versions?per_page=100" \
               | jq '[.[][] | {id, digest: .name, tags: (.metadata.container.tags // [])}]' > versions.json
             # Newest releases first; latest must be one of them, otherwise the
             # tags are in a state this step does not understand and it stops.
@@ -316,7 +316,7 @@ jobs:
               if [[ "${DRY_RUN}" == "true" ]]; then
                 echo "Dry run: would delete ${name} version ${id} ${tags:+(${tags})}"
               else
-                gh api --silent --method DELETE "/user/packages/container/${encoded}/versions/${id}"
+                bash .github/scripts/gh-retry.sh api --silent --method DELETE "/user/packages/container/${encoded}/versions/${id}"
                 echo "Deleted ${name} version ${id} ${tags:+(${tags})}"
               fi
             done < drop.tsv
