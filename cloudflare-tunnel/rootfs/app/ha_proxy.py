@@ -33,6 +33,32 @@ _LOGGER = logging.getLogger(__name__)
 CONFIG_PATH = Path(os.environ.get("CF_TUNNEL_HA_CONFIG", "/homeassistant/configuration.yaml"))
 BACKUP_SUFFIX = ".cloudflare-tunnel.bak"
 DEFAULT_NETWORK = "172.30.33.0/24"  # the Supervisor's network for apps
+# Cloudflare's published edge ranges (https://www.cloudflare.com/ips/), trusted by default
+# so the visitor address Cloudflare forwards is honoured.
+CLOUDFLARE_NETWORKS = (
+    "173.245.48.0/20",
+    "103.21.244.0/22",
+    "103.22.200.0/22",
+    "103.31.4.0/22",
+    "141.101.64.0/18",
+    "108.162.192.0/18",
+    "190.93.240.0/20",
+    "188.114.96.0/20",
+    "197.234.240.0/22",
+    "198.41.128.0/17",
+    "162.158.0.0/15",
+    "104.16.0.0/13",
+    "104.24.0.0/14",
+    "172.64.0.0/13",
+    "131.0.72.0/22",
+    "2400:cb00::/32",
+    "2606:4700::/32",
+    "2803:f800::/32",
+    "2405:b500::/32",
+    "2405:8100::/32",
+    "2a06:98c0::/29",
+    "2c0f:f248::/32",
+)
 COMMENT = "# Added by the Cloudflare Tunnel app: lets Home Assistant accept requests that arrive through the tunnel.\n"
 
 STATUS_PRESENT = "present"  # already trusted: nothing to do
@@ -64,10 +90,17 @@ def network_for(ip: str | None) -> str:
         return DEFAULT_NETWORK
 
 
+def trusted_networks(network: str) -> list[str]:
+    """The app's own network first, then Cloudflare's ranges."""
+
+    return [network, *CLOUDFLARE_NETWORKS]
+
+
 def snippet(network: str) -> str:
     """The block to paste into configuration.yaml by hand."""
 
-    return f"http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - {network}"
+    items = "\n".join(f"    - {n}" for n in trusted_networks(network))
+    return f"http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n{items}"
 
 
 def _value(text: str) -> str:
@@ -100,7 +133,7 @@ def _covers(entries: list[str], network: ipaddress.IPv4Network | ipaddress.IPv6N
 def ensure_trusted_proxy(text: str, network: str) -> tuple[str | None, str]:  # noqa: PLR0911, PLR0912, PLR0915 - one linear YAML walk
     """``(new_text, status)``: the edited configuration, or None when nothing (or nothing safe) can be done."""
 
-    net = ipaddress.ip_network(network, strict=False)
+    nets = [ipaddress.ip_network(n, strict=False) for n in trusted_networks(network)]
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines(keepends=True)
 
@@ -110,7 +143,7 @@ def ensure_trusted_proxy(text: str, network: str) -> tuple[str | None, str]:  # 
     )
     if start is None:
         lead = "" if not text or text.endswith("\n") else newline
-        block = COMMENT + snippet(str(net)) + "\n"
+        block = COMMENT + snippet(network) + "\n"
         return text + lead + newline + block.replace("\n", newline), STATUS_ADDED
 
     head = _TOP_KEY.match(lines[start].rstrip("\r\n"))
@@ -140,13 +173,14 @@ def ensure_trusted_proxy(text: str, network: str) -> tuple[str | None, str]:  # 
         return None, STATUS_MANUAL  # explicitly off: the user decided something
 
     item_at: int | None = None
+    missing = nets
     item_indent = indent + "  "
     proxies = keys.get("trusted_proxies")
     if proxies:
         index, rest = proxies
         if rest:  # inline: [a, b] or a single value
             entries = [_value(x) for x in rest.strip("[]").split(",")] if rest.startswith("[") else [rest]
-            if not _covers(entries, net):
+            if any(not _covers(entries, n) for n in nets):
                 return None, STATUS_MANUAL
         else:
             entries = []
@@ -160,19 +194,21 @@ def ensure_trusted_proxy(text: str, network: str) -> tuple[str | None, str]:  # 
                     last = j
                 elif raw.strip() and not raw.lstrip().startswith("#"):
                     break
-            if not _covers(entries, net):
+            missing = [n for n in nets if not _covers(entries, n)]
+            if missing:
                 item_at = last + 1
 
     if forwarded and proxies and item_at is None:
         return None, STATUS_PRESENT
 
     if item_at is not None:
-        lines.insert(item_at, f"{item_indent}- {net}{newline}")
+        lines[item_at:item_at] = [f"{item_indent}- {n}{newline}" for n in missing]
     added: list[str] = []
     if not forwarded:
         added.append(f"{indent}use_x_forwarded_for: true{newline}")
     if not proxies:
-        added += [f"{indent}trusted_proxies:{newline}", f"{indent}  - {net}{newline}"]
+        added.append(f"{indent}trusted_proxies:{newline}")
+        added += [f"{indent}  - {n}{newline}" for n in nets]
     if not lines[start].endswith(("\n", "\r")):
         lines[start] += newline
     lines[start + 1 : start + 1] = added
@@ -236,6 +272,6 @@ def apply(supervisor: Supervisor, network: str, path: Path = CONFIG_PATH) -> Res
     _LOGGER.info("Added trusted_proxies %s to %s (backup: %s)", network, path, backup.name)
     return Result(
         STATUS_ADDED,
-        f"Added {network} to trusted_proxies in configuration.yaml (backup: {backup.name}). "
+        f"Added {network} and Cloudflare's networks to trusted_proxies in configuration.yaml (backup: {backup.name}). "
         "Restart Home Assistant to apply it.",
     )

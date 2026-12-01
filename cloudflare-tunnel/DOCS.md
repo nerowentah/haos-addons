@@ -44,11 +44,14 @@ http:
   use_x_forwarded_for: true
   trusted_proxies:
     - 172.30.33.0/24
+    - 173.245.48.0/20   # ...and the rest of Cloudflare's published ranges
+    - 103.21.244.0/22
+    # (full list: https://www.cloudflare.com/ips/, IPv4 and IPv6)
 ```
 
 When the tunnel first connects, the app adds this for you, in either setup:
 
-- If there is no `http:` block, it appends the one above. If there is a plain `http:` block, it adds only what is missing, at that block's indentation. If the network is already trusted (also through a wider entry such as `172.30.32.0/23`), nothing changes.
+- If there is no `http:` block, it appends the one above. If there is a plain `http:` block, it adds only what is missing, at that block's indentation. Cloudflare's networks are in the list by default; entries that are already trusted (also through a wider entry such as `172.30.32.0/23`) are not added twice. If everything is already trusted (also through a wider entry such as `172.30.32.0/23`), nothing changes.
 - It saves a backup as `configuration.yaml.cloudflare-tunnel.bak` first, then runs Home Assistant's configuration check. If the check fails, the original file is put back.
 - It **never restarts Home Assistant by itself**: the panel shows **Restart Home Assistant**, which applies the change after you confirm.
 - An `http:` block it cannot edit safely (`http: !include ...`, flow style, `use_x_forwarded_for: false`) is left alone; the panel shows the snippet to add yourself.
