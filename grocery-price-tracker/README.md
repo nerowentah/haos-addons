@@ -13,6 +13,7 @@ Compare **grocery prices across Malaysian and Singapore supermarkets** and see t
 - **Cheapest to buy:** the cheapest vendor for each item, a cheapest split across stores, and the best single store with what it is missing. Prices are compared per pack size (unit price), per currency, and across both countries with the daily exchange rate.
 - **Tracking list, product URLs and home inventory** in one panel, each with add, edit and delete. A product URL shows whether it is still valid and when its price last changed. An inventory row that runs low adds its item to the shopping list.
 - **Many links per product:** paste every shop's URL for one product (one per line) and the app reads them all and lists them cheapest first.
+- **Grocy-style home inventory:** bought/use with quantities and best-before dates, barcodes (scan into the search box), a place filter, to-buy quantities, stock value at today's cheapest prices and a stock journal.
 - **Home inventory with store links:** paste the store pages of something you buy again and again into its inventory row, and the row shows where it is cheapest now.
 - **RM and S$ both ways:** a daily market exchange rate converts every price, and each store's prices are always in its own country's currency.
 - **Enter a price by hand** for a shop that blocks automated reading, such as AEON.

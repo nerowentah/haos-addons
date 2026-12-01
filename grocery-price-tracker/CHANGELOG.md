@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- **Home inventory upgrade**, after the best-rated self-hosted tools (Grocy for consumables, Homebox for places): **Bought** and **Use** take a quantity (Bought also takes the best-before date; the earlier date is kept when stock already expires sooner), an optional **barcode** per row that the search box finds (a USB scanner types into it), a **Place** dropdown, sortable columns, a **To buy** column (what is missing to reach the minimum), a **Worth** column and a **Stock value** figure at the cheapest current prices, and a **Stock journal** of what was bought, used or corrected. The database moves to schema 5 on start (adds the barcode column and the journal).
+
 ## 0.6.1
 
 - **Only stores the app can read are built in.** Mydin, Giant (Malaysia) and Giant (Singapore) are removed again (their sites serve no readable prices); one that already has product URLs is kept, so no price you entered is lost.

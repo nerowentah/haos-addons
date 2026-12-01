@@ -21,7 +21,7 @@ from pathlib import Path
 
 from config import DATA_DB, SHARE_DB
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 COUNTRIES = ("MY", "SG")
 CURRENCY = {"MY": "MYR", "SG": "SGD"}
 SYMBOL = {"MYR": "RM", "SGD": "S$"}
@@ -128,6 +128,19 @@ UPDATE offers SET currency = (SELECT v.currency FROM vendors v WHERE v.id = offe
 """
 
 
+_SCHEMA_V5 = """
+ALTER TABLE inventory ADD COLUMN barcode TEXT NOT NULL DEFAULT '';
+CREATE TABLE stock_log (
+  id INTEGER PRIMARY KEY,
+  row_id INTEGER,
+  name TEXT NOT NULL,
+  at TEXT NOT NULL,
+  delta REAL NOT NULL,
+  qty_after REAL NOT NULL,
+  reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX stock_log_at ON stock_log (at);
+"""
 _SCHEMA_V4 = """
 DROP TABLE IF EXISTS item_pc_links;
 DROP TABLE IF EXISTS pc_prices;
@@ -211,6 +224,7 @@ class InventoryRow:
     expiry: str | None
     min_qty: float
     updated: str
+    barcode: str = ""
 
     @property
     def low(self) -> bool:
@@ -337,7 +351,20 @@ def _inventory(row: sqlite3.Row) -> InventoryRow:
         expiry=row["expiry"],
         min_qty=row["min_qty"],
         updated=row["updated"],
+        barcode=row["barcode"],
     )
+
+
+@dataclass(frozen=True, slots=True)
+class StockChange:
+    """One line of the stock journal."""
+
+    id: int
+    name: str
+    at: str
+    delta: float
+    qty_after: float
+    reason: str
 
 
 class Database:
@@ -407,6 +434,9 @@ class Database:
         if version < 4:  # noqa: PLR2004 - schema version
             # the KPDN PriceCatcher import was removed: drop its tables
             self._conn.executescript(f"BEGIN; {_SCHEMA_V4} PRAGMA user_version = 4; COMMIT;")
+        if version < 5:  # noqa: PLR2004 - schema version
+            # inventory barcodes and the stock journal (what was bought, used or corrected)
+            self._conn.executescript(f"BEGIN; {_SCHEMA_V5} PRAGMA user_version = 5; COMMIT;")
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -789,6 +819,7 @@ class Database:
         with self.tx() as conn:
             gone = conn.execute("DELETE FROM price_history WHERE day < ?", (before_day,)).rowcount
             conn.execute("DELETE FROM runs WHERE started < ?", (before_day,))
+            conn.execute("DELETE FROM stock_log WHERE at < ?", (before_day,))
             return int(gone)
 
     # -- inventory ----------------------------------------------------------------------------------------
@@ -798,6 +829,14 @@ class Database:
     def inventory_row(self, row_id: int) -> InventoryRow | None:
         row = self._one("SELECT * FROM inventory WHERE id = ?", (row_id,))
         return None if row is None else _inventory(row)
+
+    def _log_stock(  # noqa: PLR0913, PLR0917 - one journal line
+        self, conn: sqlite3.Connection, row_id: int | None, name: str, delta: float, after: float, reason: str
+    ) -> None:
+        conn.execute(
+            "INSERT INTO stock_log (row_id, name, at, delta, qty_after, reason) VALUES (?, ?, ?, ?, ?, ?)",
+            (row_id, name, now_iso(), round(delta, 3), round(after, 3), reason),
+        )
 
     def add_inventory(  # noqa: PLR0913 - the row's fields
         self,
@@ -809,14 +848,18 @@ class Database:
         location: str,
         expiry: str | None,
         min_qty: float,
+        barcode: str = "",
     ) -> int:
         with self.tx() as conn:
             cursor = conn.execute(
-                "INSERT INTO inventory (item_id, name, qty, unit, location, expiry, min_qty, updated)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (item_id, name, qty, unit, location, expiry, min_qty, now_iso()),
+                "INSERT INTO inventory (item_id, name, qty, unit, location, expiry, min_qty, updated, barcode)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (item_id, name, qty, unit, location, expiry, min_qty, now_iso(), barcode),
             )
-            return int(cursor.lastrowid or 0)
+            row_id = int(cursor.lastrowid or 0)
+            if qty:
+                self._log_stock(conn, row_id, name, qty, qty, "added to the inventory")
+            return row_id
 
     def update_inventory(  # noqa: PLR0913 - the row's fields
         self,
@@ -829,19 +872,48 @@ class Database:
         location: str,
         expiry: str | None,
         min_qty: float,
+        barcode: str = "",
     ) -> None:
         with self.tx() as conn:
+            before = conn.execute("SELECT qty FROM inventory WHERE id = ?", (row_id,)).fetchone()
             conn.execute(
                 "UPDATE inventory SET item_id = ?, name = ?, qty = ?, unit = ?, location = ?, expiry = ?, min_qty = ?,"
-                " updated = ? WHERE id = ?",
-                (item_id, name, qty, unit, location, expiry, min_qty, now_iso(), row_id),
+                " updated = ?, barcode = ? WHERE id = ?",
+                (item_id, name, qty, unit, location, expiry, min_qty, now_iso(), barcode, row_id),
             )
+            if before is not None and before["qty"] != qty:
+                self._log_stock(conn, row_id, name, qty - before["qty"], qty, "corrected")
 
-    def adjust_inventory(self, row_id: int, delta: float) -> None:
+    def adjust_inventory(self, row_id: int, delta: float, *, reason: str = "", expiry: str | None = None) -> float:
+        """Add (positive) or use (negative) stock; the journal records what really changed. Returns the change.
+
+        ``expiry`` is the best-before date of what was bought: it replaces an empty date, and otherwise the
+        earlier of the two is kept (the oldest stock goes first).
+        """
+
         with self.tx() as conn:
+            row = conn.execute("SELECT name, qty, expiry FROM inventory WHERE id = ?", (row_id,)).fetchone()
+            if row is None:
+                return 0.0
+            after = max(row["qty"] + delta, 0.0)
+            kept = row["expiry"]
+            if expiry and delta > 0:
+                kept = expiry if not kept or row["qty"] <= 0 else min(kept, expiry)
             conn.execute(
-                "UPDATE inventory SET qty = MAX(qty + ?, 0), updated = ? WHERE id = ?", (delta, now_iso(), row_id)
+                "UPDATE inventory SET qty = ?, expiry = ?, updated = ? WHERE id = ?", (after, kept, now_iso(), row_id)
             )
+            change = after - row["qty"]
+            if change:
+                self._log_stock(
+                    conn, row_id, row["name"], change, after, reason or ("bought" if change > 0 else "used")
+                )
+            return float(change)
+
+    def stock_log(self, limit: int = 40) -> list[StockChange]:
+        return [
+            StockChange(r["id"], r["name"], r["at"], r["delta"], r["qty_after"], r["reason"])
+            for r in self._rows("SELECT * FROM stock_log ORDER BY id DESC LIMIT ?", (limit,))
+        ]
 
     def link_inventory(self, row_id: int, item_id: int) -> None:
         with self.tx() as conn:
@@ -849,7 +921,10 @@ class Database:
 
     def delete_inventory(self, row_id: int) -> None:
         with self.tx() as conn:
+            row = conn.execute("SELECT name, qty FROM inventory WHERE id = ?", (row_id,)).fetchone()
             conn.execute("DELETE FROM inventory WHERE id = ?", (row_id,))
+            if row is not None and row["qty"]:
+                self._log_stock(conn, None, row["name"], -row["qty"], 0.0, "removed from the inventory")
 
     # -- runs ------------------------------------------------------------------------------------------------
     def start_run(self, kind: str) -> int:
