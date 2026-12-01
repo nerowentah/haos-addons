@@ -30,6 +30,9 @@ _LOGGER = logging.getLogger(__name__)
 CLOUDFLARED = "/usr/bin/cloudflared"
 METRICS_ADDRESS = "127.0.0.1:36500"  # localhost only; never exposed to the network
 TOKEN_ENV = "TUNNEL_TOKEN"  # noqa: S105 - env var name, not a secret
+# cloudflared is a Go program: without a limit its garbage collector lets the heap double before collecting.
+# A soft limit makes it collect sooner and hand memory back; it never stops cloudflared from using more.
+GO_MEMORY_DEFAULTS = {"GOMEMLIMIT": "48MiB", "GOGC": "50"}
 STOP_TIMEOUT_SECONDS = 20
 # Restart backoff after repeated crashes: 1s, 2s, 5s, 10s, 30s, then every 60s.
 BACKOFF_SECONDS = (1, 2, 5, 10, 30, 60)
@@ -250,6 +253,8 @@ class Cloudflared:
     def _env(self) -> dict[str, str]:
         env = dict(os.environ)
         env.pop(TOKEN_ENV, None)
+        for name, value in GO_MEMORY_DEFAULTS.items():
+            env.setdefault(name, value)  # an operator-set value wins
         if self.config.mode == app_config.MODE_TOKEN:
             # The token is not in argv: ps output and crash dumps never contain it.
             env[TOKEN_ENV] = self.config.tunnel_token.reveal()
