@@ -489,6 +489,13 @@ class Database:
                     (key,),
                 )
 
+    def purge_vendors(self, keys: Sequence[str]) -> None:
+        """Remove withdrawn presets together with their product URLs and price history (they can no longer be read)."""
+
+        with self.tx() as conn:
+            for key in keys:
+                conn.execute("DELETE FROM vendors WHERE key = ? AND preset = 1", (key,))
+
     def vendors(self) -> list[Vendor]:
         return [_vendor(r) for r in self._rows("SELECT * FROM vendors ORDER BY country, preset DESC, name")]
 

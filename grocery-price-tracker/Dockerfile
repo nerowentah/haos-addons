@@ -8,11 +8,11 @@ FROM ghcr.io/home-assistant/base:3.24@sha256:58422480a299b16b6ea376c2167463206d4
 ARG BUILD_VERSION
 ARG BUILD_ARCH
 
-# Python standard library (sqlite3 included) plus websocket-client for one vendor API; no pip.
+# Python standard library only (sqlite3 included); no pip.
 # apk upgrade: the security fixes Alpine published after the base image was built.
 # tempio (a Go template tool in the base image) is not used by this app.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache python3 py3-websocket-client \
+    && apk add --no-cache python3 \
     && rm -f /usr/bin/tempio
 
 WORKDIR /app

@@ -110,18 +110,6 @@ class ShopifyTest(unittest.TestCase):
             structured.parse_shopify_product({"title": "x", "variants": []})
 
 
-class ShengSiongShapeTest(unittest.TestCase):
-    def test_a_ddp_row(self) -> None:
-        row = json.loads(fixture("shengsiong_search.json"))[0]
-        product = structured.product_from_dict(row, "meteor-ddp")
-        assert product is not None
-        self.assertEqual(
-            (product.title, product.price, product.regular_price, product.in_stock),
-            ("Farm Fresh Pure Fresh Milk", 6.0, 6.7, True),
-        )
-        self.assertEqual(product.size_text, "2 L")
-
-
 class UnitsTest(unittest.TestCase):
     def test_pack_sizes(self) -> None:
         cases = {

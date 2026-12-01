@@ -195,36 +195,6 @@ class AdapterTest(unittest.TestCase):
         found = vendors.ProductPageAdapter().search(polite(transport), vendor(), "milk")
         self.assertEqual(found[0].url, "https://coldstorage.com.sg/product/oatside-barista-blend-oat-milk-1l")
 
-    def test_sheng_siong_uses_its_ddp_methods(self) -> None:
-        calls: list[tuple[str, list[object]]] = []
-        rows = json.loads(fixture("shengsiong_search.json"))
-
-        def fake_call(_client: net.Polite, _base: str, method: str, params: list[object]) -> object:
-            calls.append((method, params))
-            return rows if method == "Products.getByAllSlugs" else rows[0]
-
-        shop = vendor("sheng-siong", "shengsiong", "https://shengsiong.com.sg")
-        adapter = vendors.ShengSiongAdapter(fake_call)
-        found = adapter.search(polite(FakeTransport()), shop, "fresh milk")
-        self.assertEqual(found[0].url, "https://shengsiong.com.sg/product/farm-fresh-pure-fresh-milk-2-l-3116304")
-        self.assertEqual(found[0].unit_price_text, "0.3/100ml")
-        product = adapter.fetch(polite(FakeTransport()), shop, found[0].url)
-        self.assertEqual(product.price, 6.0)
-        self.assertEqual(
-            calls[1], ("Products.getOneByIdOrSlug", ["farm-fresh-pure-fresh-milk-2-l-3116304", "", {"slug": ""}, None])
-        )
-
-    def test_a_walled_websocket_is_blocked_without_echoing_the_page(self) -> None:
-        text = (
-            "Handshake status 200 OK -+-+- {'content-type': 'text/html'} -+-+- "
-            "b'<script src=\"/_Incapsula_Resource?x=1\"></script>cip=192.0.2.10'"
-        )
-        failure = vendors._ws_failure("shop.example", OSError(text))
-        self.assertIsInstance(failure, net.Blocked)
-        self.assertNotIn("192.0.2.10", str(failure))
-        plain = vendors._ws_failure("shop.example", OSError("timed out -+-+- secret body"))
-        self.assertEqual(str(plain), "shop.example could not be reached: timed out")
-
     def test_search_results_matching_the_words_come_first(self) -> None:
         found = [
             ProductData(title="Hair Shampoo 1000g", price=19.9),

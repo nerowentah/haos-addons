@@ -33,7 +33,7 @@ https://github.com/nerowentah/haos-addons
 | <img src="cloudflare-tunnel/icon.png" width="32" alt=""> | [Cloudflare Tunnel](cloudflare-tunnel/) | 0.4.1 | aarch64, amd64 | Puts Home Assistant on the Internet through a Cloudflare Tunnel with no open ports: sign in to Cloudflare from the panel and it creates the tunnel, DNS record and proxy settings (or use a Zero Trust token), then keeps the connector watched with failure notifications. With SSL Cert Manager it checks Home Assistant's certificate and rolls back a change that breaks the tunnel. |
 | <img src="ssl-cert-manager/icon.png" width="32" alt=""> | [SSL Cert Manager](ssl-cert-manager/) | 0.1.10 | aarch64, amd64 | Gets, imports and renews TLS certificates (Let's Encrypt and Cloudflare Origin via your Cloudflare account, your own certificates and CA), publishes them to `/ssl`, adds an optional HTTPS proxy for secure local access and lets Cloudflare Tunnel check Home Assistant's certificate. |
 | <img src="storage-optimizer/icon.png" width="32" alt=""> | [HA Storage Optimizer](storage-optimizer/) | 0.1.4 | aarch64, amd64 | Shows where the disk space went (per area, app and folder, with a 30-day chart of free space) and frees it safely: recorder purge and repack, old local backups, and Home Assistant's log and cache files. Nothing is cleaned automatically unless you switch it on. |
-| <img src="grocery-price-tracker/icon.png" width="32" alt=""> | [Grocery Price Tracker](grocery-price-tracker/) | 0.5.0 | aarch64, amd64 | Compares grocery prices across Lotus's, Village Grocer, Jaya Grocer, AEON, FairPrice, Cold Storage, Sheng Siong, Venus Beauty and KPDN PriceCatcher, and shows the cheapest store to buy from, in RM and S$ with a daily exchange rate. A tracking list, product URLs with validity checks and a home inventory, all with add, edit and delete, kept in a local SQLite database. |
+| <img src="grocery-price-tracker/icon.png" width="32" alt=""> | [Grocery Price Tracker](grocery-price-tracker/) | 0.7.1 | aarch64, amd64 | Compares grocery prices across Lotus's, Village Grocer, Jaya Grocer, AEON, FairPrice, Cold Storage, The Meat Club and Venus Beauty, and shows the cheapest store to buy from, in RM and S$ with a daily exchange rate. A tracking list, product URLs with validity checks and a home inventory, all with add, edit and delete, kept in a local SQLite database. |
 
 | <img src="network-firewall-manager/icon.png" width="32" alt=""> | [Network Firewall Manager](network-firewall-manager/) | 0.1.0 | aarch64, amd64 | Lists the ports the Home Assistant OS host listens on, the open connections, the services that own them and every outbound destination. Optionally blocks a port or an outbound address, with an automatic rollback so a mistake cannot lock you out. Look-only unless you switch rule enforcement on. |
 
@@ -109,7 +109,7 @@ python -m unittest discover -s token-manager/tests
 python -m unittest discover -s cloudflare-tunnel/tests
 python -m unittest discover -s ssl-cert-manager/tests        # needs cryptography
 python -m unittest discover -s storage-optimizer/tests
-python -m unittest discover -s grocery-price-tracker/tests    # needs websocket-client
+python -m unittest discover -s grocery-price-tracker/tests
 python -m unittest discover -s network-firewall-manager/tests
 ```
 
