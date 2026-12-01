@@ -340,10 +340,9 @@ class Cloudflared:
             self._bad_token = False  # it works: an earlier "invalid secret" line was transient
         if _UNREGISTERED_RE.search(line):
             self._conn_count = max(0, self._conn_count - 1)
-        if _BAD_TOKEN_RE.search(line):
-            # Once connected, the same words are a passing server-side hiccup, not a rejected token.
-            if not self._ever_connected:
-                self._bad_token = True
+        # Once connected, the same words are a passing server-side hiccup, not a rejected token.
+        if _BAD_TOKEN_RE.search(line) and not self._ever_connected:
+            self._bad_token = True
         if _ORIGIN_TLS_RE.search(line):
             self.status.origin_error = origin_tls_reason(line)
 
