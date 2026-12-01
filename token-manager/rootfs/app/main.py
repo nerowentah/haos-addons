@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Home Assistant app: API Key Manager - every user's long-lived access tokens, with a review of each one."""
+"""Home Assistant app: Token Manager - every user's long-lived access tokens, with a review of each one."""
 
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ from webui import (
     toggle,
 )
 
-_LOGGER = logging.getLogger("api_key_manager")
+_LOGGER = logging.getLogger("token_manager")
 
-VERSION = os.environ.get("AKM_VERSION", "dev")
+VERSION = os.environ.get("TKM_VERSION", "dev")
 LOOP_SECONDS = 60
 MIN_SLEEP_SECONDS = 1
 READ_SECONDS = 60  # Home Assistant saves token usage within a minute
@@ -55,7 +55,7 @@ STORE_SAVE_SECONDS = 60
 FAILURES_BEFORE_NOTIFY = 3
 MAX_SESSIONS_SHOWN = 20
 WEB_DIR = Path(__file__).resolve().parent / "web"
-NOTIFICATION_ID = "api_key_manager"
+NOTIFICATION_ID = "token_manager"
 USERS_PATH = "/config/users"
 VIEW_DEFAULTS: dict[str, bool] = {"show_approved": True, "show_sessions": False}
 KEY_ID_MAX_CHARS = 200
@@ -286,10 +286,10 @@ class App:
             _LOGGER.warning("Reading the auth store failed (%d in a row): %s", self.read_failures, err)
             if self.read_failures >= FAILURES_BEFORE_NOTIFY and not self.failure_notified:
                 self.failure_notified = True
-                self.notify("API Key Manager can't read the keys", str(err), "_read")
+                self.notify("Token Manager can't read the keys", str(err), "_read")
             return
         if self.failure_notified:
-            self.notify("API Key Manager recovered", "API keys are being read again.", "_read")
+            self.notify("Token Manager recovered", "API keys are being read again.", "_read")
         self.read_failures = 0
         self.failure_notified = False
         self.read_error = None
@@ -322,7 +322,7 @@ class App:
             lines = [f"'{k.name or '(no description)'}' for {users[k.user_id].name}" for k in fresh]
             self.notify(
                 "New API key" if len(fresh) == 1 else f"{len(fresh)} new API keys",
-                f"Created: {'; '.join(lines)}. Review it in API Key Manager.",
+                f"Created: {'; '.join(lines)}. Review it in Token Manager.",
                 "_new",
             )
 
@@ -591,7 +591,7 @@ class App:
         }
         sections.append({"title": "Settings", "icon": "mdi:cog", "cards": [settings, phones]})
         return {
-            "title": "API Key Manager",
+            "title": "Token Manager",
             "subtitle": f"Version {self.version} · {len(keys)} key(s) across {len(users)} user(s)",
             "sections": sections,
         }
@@ -641,7 +641,7 @@ def main() -> None:
     merge_s6_environment()  # TZ first, so every log line uses local time
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
     redact.install()  # registered secrets (the Supervisor token...) never reach the log
-    _LOGGER.info("Starting API Key Manager %s", VERSION)
+    _LOGGER.info("Starting Token Manager %s", VERSION)
     token = load_supervisor_token()
     if not token:
         _LOGGER.error("No supervisor token; cannot reach Home Assistant")

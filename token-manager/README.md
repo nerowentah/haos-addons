@@ -1,4 +1,4 @@
-# API Key Manager
+# Token Manager
 
 ![Supports aarch64 Architecture](https://img.shields.io/badge/aarch64-yes-green.svg)
 ![Supports amd64 Architecture](https://img.shields.io/badge/amd64-yes-green.svg)
@@ -25,7 +25,7 @@ See every **long-lived access token** (API key) of every Home Assistant user in 
 [![Add repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fnerowentah%2Fhaos-addons)
 
 1. Add the repository above.
-2. Install **API Key Manager** and start it.
-3. Open **API Keys** from the sidebar. Only administrators see it.
+2. Install **Token Manager** and start it.
+3. Open **Tokens** from the sidebar. Only administrators see it.
 
 Full documentation is in the app's **Documentation** tab, or [DOCS.md](DOCS.md). See the [changelog](CHANGELOG.md) for release history.

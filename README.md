@@ -29,7 +29,7 @@ https://github.com/nerowentah/haos-addons
 | <img src="lg-webos-devmode-mgmt/icon.png" width="32" alt=""> | [LG webOS DevMode Mgmt](lg-webos-devmode-mgmt/) | 1.13.4 | aarch64, amd64 | Renews LG webOS Developer Mode sessions on a schedule so they never expire. |
 | <img src="mobile-device-manager/icon.png" width="32" alt=""> | [Mobile Device Manager](mobile-device-manager/) | 0.1.16 | aarch64, amd64 | Lists your Companion app devices with last seen, battery and every automation, script and notify call that uses them. Flags stale and duplicate devices and removes them safely. |
 | <img src="ranhill-saj-bill-checker/icon.png" width="32" alt=""> | [Ranhill SAJ Bill Checker](ranhill-saj-bill-checker/) | 0.2.14 | aarch64, amd64 | Shows the amount due on your Ranhill SAJ (Johor) water accounts, read from the public Quick Payment page with no login. |
-| <img src="api-key-manager/icon.png" width="32" alt=""> | [API Key Manager](api-key-manager/) | 0.1.11 | aarch64, amd64 | Lists every user's long-lived access tokens (API keys) with description, owner, last used and IP. Flags unused, vague, expired, deactivated-owner and admin keys, and lets you approve, mark suspicious and annotate each one. Read-only. |
+| <img src="token-manager/icon.png" width="32" alt=""> | [Token Manager](token-manager/) | 0.2.0 | aarch64, amd64 | Lists every user's long-lived access tokens (API keys) with description, owner, last used and IP. Flags unused, vague, expired, deactivated-owner and admin keys, and lets you approve, mark suspicious and annotate each one. Read-only. |
 | <img src="cloudflare-tunnel/icon.png" width="32" alt=""> | [Cloudflare Tunnel](cloudflare-tunnel/) | 0.4.1 | aarch64, amd64 | Puts Home Assistant on the Internet through a Cloudflare Tunnel with no open ports: sign in to Cloudflare from the panel and it creates the tunnel, DNS record and proxy settings (or use a Zero Trust token), then keeps the connector watched with failure notifications. With SSL Cert Manager it checks Home Assistant's certificate and rolls back a change that breaks the tunnel. |
 | <img src="ssl-cert-manager/icon.png" width="32" alt=""> | [SSL Cert Manager](ssl-cert-manager/) | 0.1.10 | aarch64, amd64 | Gets, imports and renews TLS certificates (Let's Encrypt and Cloudflare Origin via your Cloudflare account, your own certificates and CA), publishes them to `/ssl`, adds an optional HTTPS proxy for secure local access and lets Cloudflare Tunnel check Home Assistant's certificate. |
 | <img src="storage-optimizer/icon.png" width="32" alt=""> | [HA Storage Optimizer](storage-optimizer/) | 0.1.4 | aarch64, amd64 | Shows where the disk space went (per area, app and folder, with a 30-day chart of free space) and frees it safely: recorder purge and repack, old local backups, and Home Assistant's log and cache files. Nothing is cleaned automatically unless you switch it on. |
@@ -66,7 +66,7 @@ tnb-usage-checker/         one folder per app: config.yaml, Dockerfile, docs, ic
 lg-webos-devmode-mgmt/
 mobile-device-manager/
 ranhill-saj-bill-checker/
-api-key-manager/
+token-manager/
 cloudflare-tunnel/
 ssl-cert-manager/
 storage-optimizer/
@@ -105,7 +105,7 @@ python -m unittest discover -s tnb-usage-checker/tests       # needs paho-mqtt a
 python -m unittest discover -s lg-webos-devmode-mgmt/tests
 python -m unittest discover -s mobile-device-manager/tests
 python -m unittest discover -s ranhill-saj-bill-checker/tests
-python -m unittest discover -s api-key-manager/tests
+python -m unittest discover -s token-manager/tests
 python -m unittest discover -s cloudflare-tunnel/tests
 python -m unittest discover -s ssl-cert-manager/tests        # needs cryptography
 python -m unittest discover -s storage-optimizer/tests
@@ -143,7 +143,7 @@ cosign verify ghcr.io/nerowentah/power-tnb:0.5.1 \
 - The myTNB portal has no public API. TNB Usage Checker uses it unofficially, so it may break if TNB changes its website.
 - Ranhill SAJ Bill Checker reads the public Quick Payment page unofficially, so it may break if Ranhill SAJ changes its website.
 - Cloudflare Tunnel wraps Cloudflare's open-source `cloudflared` connector, pinned and verified at build time, but Cloudflare's edge behavior can change.
-- API Key Manager only reads Home Assistant's auth store. It never changes accounts or tokens.
+- Token Manager only reads Home Assistant's auth store. It never changes accounts or tokens.
 - HA Storage Optimizer deletes only what you select or switch on. Deleted backups and cleaned files cannot be restored.
 
 ## License

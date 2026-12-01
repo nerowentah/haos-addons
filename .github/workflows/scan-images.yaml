@@ -42,8 +42,8 @@ jobs:
       matrix:
         # app folder and the image its config.yaml names.
         include:
-          - app: api-key-manager
-            image: ghcr.io/nerowentah/api-key-manager
+          - app: token-manager
+            image: ghcr.io/nerowentah/token-manager
           - app: cloudflare-tunnel
             image: ghcr.io/nerowentah/cloudflare-tunnel
           - app: grocery-price-tracker

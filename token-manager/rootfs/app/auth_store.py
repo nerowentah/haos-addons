@@ -18,7 +18,7 @@ from typing import Final, Literal
 
 _LOGGER = logging.getLogger(__name__)
 
-AUTH_PATH = Path(os.environ.get("AKM_AUTH_PATH", "/homeassistant/.storage/auth"))
+AUTH_PATH = Path(os.environ.get("TKM_AUTH_PATH", "/homeassistant/.storage/auth"))
 
 type Kind = Literal["long_lived", "session"]
 KIND_LONG_LIVED: Final = "long_lived"
