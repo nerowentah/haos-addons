@@ -32,6 +32,7 @@ SUPERVISOR_TOKEN_ENV_CANDIDATES = (
 )
 MOBILE_TARGET_PREFIX = "mobile_app_"
 HTTP_TIMEOUT = 30
+CORE_CONTROL_TIMEOUT = 300  # stopping or starting Core can take minutes
 MAX_REPLY_BYTES = 32 * 1024 * 1024  # the largest replies (every service, every state) are a few MB
 _CONTAINER_ENV_DIRS = (Path("/run/s6/container_environment"), Path("/run/s6-container-env"))
 
@@ -265,6 +266,26 @@ class Supervisor:
         """Restart Home Assistant Core (the caller has asked the user first)."""
 
         self.core_post("/services/homeassistant/restart", {})
+
+    def stop_core(self) -> None:
+        """Stop Home Assistant Core (Supervisor API; needs ``hassio_role: manager``)."""
+
+        self.api_post("/core/stop", timeout=CORE_CONTROL_TIMEOUT)
+
+    def start_core(self) -> None:
+        """Start Home Assistant Core."""
+
+        self.api_post("/core/start", timeout=CORE_CONTROL_TIMEOUT)
+
+    def core_responds(self) -> bool:
+        """True once Core's REST API answers again (any HTTP answer but 502/503 counts)."""
+
+        try:
+            self.core_get("/")
+        except SupervisorError as err:
+            text = str(err)
+            return text.startswith("HTTP ") and "HTTP 502" not in text and "HTTP 503" not in text
+        return True
 
     def save_options(self, updates: dict[str, object]) -> None:
         """Merge ``updates`` into the saved options."""

@@ -18,7 +18,8 @@ See every **long-lived access token** (API key) of every Home Assistant user in 
 - **Review each key:** mark it **Approved** or **Suspicious** and add a note (who uses it and why). Approved keys can be hidden.
 - **New-key notifications:** you hear about a key as soon as someone creates it.
 - **Login sessions** (browsers and Companion apps) can be listed per user.
-- **Read-only.** The app never changes Home Assistant's accounts or tokens. It tells you how to revoke a key.
+- **Revoke (opt-in).** Off by default. With **Allow revoking** on, the app backs up Home Assistant's auth store, stops Home Assistant, removes the chosen tokens, and starts it again (about a minute). Without it the app stays read-only and shows how to revoke by hand.
+- **Stale sessions.** Login sessions nobody has used for N days are flagged; clean them up with one button or automatically once a day.
 
 ## Install
 

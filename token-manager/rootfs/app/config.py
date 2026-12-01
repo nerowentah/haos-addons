@@ -53,6 +53,10 @@ class Config:
     unused_days: int = 90
     notify_on_new_keys: bool = True
     vague_words: tuple[str, ...] = ()
+    stale_session_days: int = 0  # 0 = off
+    auto_cleanup: bool = False
+    cleanup_hour: int = 3
+    allow_revoke: bool = False
     log_level: LogLevel = "info"
 
 
@@ -82,11 +86,17 @@ def load_config(raw: dict[str, object]) -> Config:
 
     words = raw.get("vague_words")
     notify = raw.get("notify_on_new_keys", True)
+    auto = raw.get("auto_cleanup", False)
+    allow = raw.get("allow_revoke", False)
     return Config(
         unused_days=_int(raw, "unused_days", 90, 7, 3650),
         notify_on_new_keys=notify if isinstance(notify, bool) else True,
         vague_words=tuple(sorted({str(v).strip().lower() for v in words if str(v).strip()}))
         if isinstance(words, list)
         else (),
+        stale_session_days=_int(raw, "stale_session_days", 0, 0, 3650),
+        auto_cleanup=auto if isinstance(auto, bool) else False,
+        cleanup_hour=_int(raw, "cleanup_hour", 3, 0, 23),
+        allow_revoke=allow if isinstance(allow, bool) else False,
         log_level=parse_log_level(raw),
     )

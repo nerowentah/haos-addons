@@ -7,7 +7,19 @@ configuration:
     description: A key that has not been used for this many days is flagged Unused (7-3650).
   notify_on_new_keys:
     name: Notifications
-    description: Notify when a new API key is created or the keys can't be read. Phones are found automatically; switch individual phones on or off in the API Keys panel.
+    description: Notify when a new API key is created or the keys can't be read. Phones are found automatically; switch individual phones on or off in the Tokens panel.
   vague_words:
     name: Extra vague words
     description: Words that, on top of the built-in list (test, token, key, api, temp...), make a description count as vague when it contains nothing else.
+  stale_session_days:
+    name: Stale after (days)
+    description: A login session not used for this many days counts as stale and can be cleaned up. 0 turns the check off (0-3650).
+  auto_cleanup:
+    name: Clean up automatically
+    description: Once a day at the cleanup hour, revoke stale sessions. Needs "Allow revoking" and a stale-after value. Home Assistant restarts briefly.
+  cleanup_hour:
+    name: Cleanup hour
+    description: Local hour (0-23) when the automatic cleanup runs.
+  allow_revoke:
+    name: Allow revoking
+    description: Let this app revoke tokens by stopping Home Assistant, editing its auth store (a backup is kept in /data/backups) and starting it again. Off by default.
