@@ -19,6 +19,8 @@ reproduce. Leave out real tokens, passwords, account numbers and hostnames.
 | `/ssl`, read-write (certificates and private keys) | Cloudflare Tunnel, SSL Cert Manager |
 | Cloudflare tunnel token or API token | Cloudflare Tunnel, SSL Cert Manager |
 | Portal sign-in details and session tokens | TNB Usage Checker, LG webOS DevMode Mgmt |
+| Host network and host processes, read-only (`/proc/net`, process names) | Network Firewall Manager |
+| `NET_ADMIN` (edits only its own `inet nfm` firewall table, and only with `enforce_rules` on) | Network Firewall Manager |
 | `/share`, read-write (its own SQLite database, only when `db_location: share`) | Grocery Price Tracker |
 
 ## Trust boundaries

@@ -123,6 +123,16 @@ ignore = ["E501"]
 "grocery-price-tracker/**/*.py" = [
   "TRY003",
 ]
+"network-firewall-manager/**/*.py" = [
+  "TRY003",
+]
+"network-firewall-manager/tests/*.py" = [
+  "TRY003",
+  "S101",
+  "SLF001",
+  "PLR2004",
+  "PT009",
+]
 "grocery-price-tracker/tests/*.py" = [
   "TRY003",
   "S101",

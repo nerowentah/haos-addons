@@ -23,6 +23,7 @@ WITH_SUPERVISOR = (
     "cloudflare-tunnel",
     "grocery-price-tracker",
     "mobile-device-manager",
+    "network-firewall-manager",
     "ranhill-saj-bill-checker",
     "ssl-cert-manager",
     "storage-optimizer",

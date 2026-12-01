@@ -52,6 +52,8 @@ jobs:
             image: ghcr.io/nerowentah/lg-webos-auto-renew
           - app: mobile-device-manager
             image: ghcr.io/nerowentah/mobile-device-manager
+          - app: network-firewall-manager
+            image: ghcr.io/nerowentah/network-firewall-manager
           - app: ranhill-saj-bill-checker
             image: ghcr.io/nerowentah/ranhill-saj-bill-checker
           - app: ssl-cert-manager
