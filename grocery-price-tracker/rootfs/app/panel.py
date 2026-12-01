@@ -206,7 +206,14 @@ def _inventory_form(row: InventoryRow | None, item: Item | None) -> list[dict[st
             options=[(loc, loc) for loc in LOCATIONS],
             required=True,
         ),
-        field("expiry", "Expiry date", "date", value=row.expiry if row else ""),
+        field("expiry", "Best before", "date", value=row.expiry if row else ""),
+        field(
+            "barcode",
+            "Barcode or code",
+            value=row.barcode if row else "",
+            placeholder="scan or type; optional",
+            description="Scan it into the inventory's search box later to find this row",
+        ),
         field(
             "min_qty",
             "Keep at least",
@@ -1059,10 +1066,15 @@ def _offers_card(
     return card
 
 
-def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int, Item]) -> list[dict[str, object]]:
+def _inventory_cards(  # noqa: PLR0915 - one card, many cells
+    view: View, rows: Sequence[InventoryRow], by_item: dict[int, Item]
+) -> list[dict[str, object]]:
     today = view.app.clock().astimezone().date()
     table_rows = []
     low = expiring = 0
+    stock_value = 0.0
+    valued = 0
+    approx = False
     for row in rows[:MAX_ROWS]:
         item = by_item.get(row.item_id) if row.item_id is not None else None
         entry = view.by_item.get(row.item_id) if row.item_id is not None else None
@@ -1081,14 +1093,31 @@ def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int
                 expiring += 1
         low += int(row.low)
         actions = [
-            button("inv.adjust", "Add one", {"id": str(row.id), "delta": "1"}, icon="mdi:plus"),
             button(
-                "inv.adjust",
-                "Use one",
-                {"id": str(row.id), "delta": "-1"},
+                "inv.stock",
+                "Bought",
+                {"id": str(row.id)},
+                icon="mdi:plus",
+                form=[
+                    field("qty", "Quantity bought", "number", required=True, value=1, minimum=0, step=1),
+                    field(
+                        "expiry",
+                        "Best before (optional)",
+                        "date",
+                        description="Kept if the stock already expires sooner",
+                    ),
+                ],
+                form_title=f"Bought {row.name}",
+            ),
+            button(
+                "inv.use",
+                "Use",
+                {"id": str(row.id)},
                 icon="mdi:minus",
                 disabled=row.qty <= 0,
                 reason="None left",
+                form=[field("qty", "Quantity used", "number", required=True, value=1, minimum=0, step=1)],
+                form_title=f"Use {row.name}",
             ),
             button(
                 "inv.urls",
@@ -1121,6 +1150,15 @@ def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int
             ),
         ]
         cheapest = view.anywhere(entry) if entry and any(r.usable for r in entry.rows) else cell("-", tone="off")
+        best = entry.best_anywhere(view.rates, view.display) if entry else None
+        worth = cell("-", tone="off")
+        if best is not None and row.qty > 0:
+            line = round(best[1] * row.qty, 2)
+            stock_value += line
+            valued += 1
+            approx = approx or best[0].currency != view.display
+            worth = cell(_money(view.display, line))
+        short = max(row.min_qty - row.qty, 0.0) if row.min_qty else 0.0
         table_rows.append(
             table_row(
                 str(row.id),
@@ -1133,10 +1171,16 @@ def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int
                     ),
                     "location": row.location,
                     "expiry": cell(_when(row.expiry), tone=expiry_tone, sub=expiry_sub),
+                    "short": cell(_qty(short), tone="warn", strong=True) if short else cell("-", tone="off"),
+                    "worth": worth,
                     "cheapest": cheapest,
                     "links": f"{sum(1 for r in entry.rows if r.usable)} / {len(entry.rows)}" if entry else "-",
                 },
                 actions=actions,
+                search=" ".join(
+                    x for x in (row.name, item.name if item else "", row.barcode, row.location, row.unit) if x
+                ),
+                group=row.location,
             )
         )
     display = SYMBOL.get(view.display, view.display)
@@ -1145,11 +1189,14 @@ def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int
         "wide": True,
         "title": "Home inventory",
         "icon": "mdi:fridge",
-        "subtitle": "What is at home; paste store pages for what you buy again and again to see where it is cheapest",
+        "subtitle": "What is at home: sort, filter by place, or scan a barcode into the search box",
         "stats": [
             stat("Rows", len(rows)),
             stat("Running low", low),
             stat("Expiring soon", expiring),
+            stat("Stock value", f"{'≈ ' if approx else ''}{_money(view.display, stock_value)}", f"{valued} priced")
+            if valued
+            else stat("Stock value", "-"),
             stat(
                 "With store prices", sum(1 for r in rows if r.item_id in view.by_item and view.by_item[r.item_id].rows)
             ),
@@ -1159,12 +1206,17 @@ def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int
                 column("name", "Item"),
                 column("qty", "Qty", align="right"),
                 column("location", "Where"),
-                column("expiry", "Expires"),
+                column("expiry", "Best before"),
+                column("short", "To buy", align="right"),
+                column("worth", f"Worth ({display})", align="right"),
                 column("cheapest", f"Cheapest now ({display})", align="right"),
                 column("links", "Prices", align="right"),
             ],
             table_rows,
             empty="Nothing in the inventory yet.",
+            search="Search the inventory or scan a barcode",
+            sortable=True,
+            row_filter="Place",
         ),
         "actions": [
             button(
@@ -1183,12 +1235,52 @@ def _inventory_cards(view: View, rows: Sequence[InventoryRow], by_item: dict[int
         if expiring:
             parts.append(f"{expiring} expired or expiring soon")
         card["notice"] = notice(" · ".join(parts), "warn")
-    cards: list[dict[str, object]] = [card]
+    cards: list[dict[str, object]] = [card, _stock_journal_card(view.app)]
     if view.app.selected_item is not None and view.app.selected_from == "inventory":
         selected = view.by_item.get(view.app.selected_item)
         if selected is not None:
             cards.append(_item_detail_card(view, selected))
     return cards
+
+
+def _stock_journal_card(app: App) -> dict[str, object]:
+    """What was bought, used or corrected lately (like Grocy's stock journal)."""
+
+    rows = [
+        table_row(
+            str(change.id),
+            {
+                "when": _when(change.at),
+                "name": cell(change.name, strong=True),
+                "change": cell(
+                    f"{'+' if change.delta > 0 else '-'}{_qty(abs(change.delta))}",
+                    tone="ok" if change.delta > 0 else "warn",
+                ),
+                "after": _qty(change.qty_after),
+                "reason": change.reason,
+            },
+        )
+        for change in app.db.stock_log()
+    ]
+    return {
+        "id": "stock-journal",
+        "wide": True,
+        "title": "Stock journal",
+        "icon": "mdi:format-list-checks",
+        "subtitle": "The latest changes to the inventory",
+        "table": table(
+            [
+                column("when", "When"),
+                column("name", "Item"),
+                column("change", "Change", align="right"),
+                column("after", "Left", align="right"),
+                column("reason", "What happened"),
+            ],
+            rows,
+            empty="No stock changes yet.",
+            search="Search the journal",
+        ),
+    }
 
 
 def _vendor_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, object]]:
@@ -1472,6 +1564,7 @@ def _inventory_fields(app: App, args: PanelArgs) -> dict[str, object]:
         "location": args.choice("location", LOCATIONS, default="Other"),
         "expiry": expiry.isoformat() if expiry else None,
         "min_qty": args.number("min_qty", minimum=0, maximum=100000) or 0.0,
+        "barcode": args.text("barcode", max_len=40),
     }
 
 
@@ -1627,6 +1720,15 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
                 raise PanelError("Add store URLs to this row first")
             app.selected_item = row.item_id
             app.selected_from = "inventory"
+            return None
+        if action_id == "inv.stock":
+            expiry = args.date("expiry")
+            qty = args.number("qty", minimum=0, maximum=100000, required=True) or 0.0
+            db.adjust_inventory(_id(args), qty, reason="bought", expiry=expiry.isoformat() if expiry else None)
+            return None
+        if action_id == "inv.use":
+            qty = args.number("qty", minimum=0, maximum=100000, required=True) or 0.0
+            db.adjust_inventory(_id(args), -qty, reason="used")
             return None
         if action_id == "inv.adjust":
             delta = args.number("delta", minimum=-1000, maximum=1000, required=True) or 0.0

@@ -301,6 +301,44 @@ class PanelTest(unittest.TestCase):
         self.assertEqual((grid["sortable"], grid["column_filter"]), (True, "Store"))
         self.assertIn("Jaya Grocer", {c["group"] for c in grid["columns"]})
 
+    def test_stock_in_and_out_is_journaled_and_valued(self) -> None:
+        item = self.db.add_item("Fresh milk", size="1L")
+        jaya = next(v for v in self.db.vendors() if v.key == "jaya-grocer")
+        offer = self.db.add_offer(jaya.id, "https://www.jayagrocer.com/products/milk", item_id=item)
+        self.db.record_check(
+            offer, status="ok", reason="", valid=True, next_check=NOW.isoformat(), price=7.5, currency="MYR"
+        )
+        self.act(
+            "inv.add", name="Milk", item_id=str(item), qty="2", unit="pcs", location="Fridge",
+            expiry="2026-12-20", min_qty="3", barcode="0123456789",
+        )  # fmt: skip
+        row = self.db.inventory()[0]
+        self.assertEqual(row.barcode, "0123456789")
+        self.act("inv.stock", id=str(row.id), qty="4", expiry="2026-12-10")
+        self.act("inv.use", id=str(row.id), qty="1")
+        self.act("inv.use", id=str(row.id), qty="99")  # more than is left: only what was there is taken
+        row = self.db.inventory()[0]
+        self.assertEqual((row.qty, row.expiry), (0.0, "2026-12-10"))  # the earlier best-before date wins
+        changes = [(c.delta, c.qty_after, c.reason) for c in self.db.stock_log()]
+        self.assertEqual(
+            changes,
+            [(-5.0, 0.0, "used"), (-1.0, 5.0, "used"), (4.0, 6.0, "bought"), (2.0, 2.0, "added to the inventory")],
+        )
+        self.act("inv.stock", id=str(row.id), qty="2")
+        sections = self.state()["sections"]
+        assert isinstance(sections, list)
+        inventory = next(s for s in sections if s["title"] == "Home inventory")
+        card = next(d for d in walk(inventory) if d.get("id") == "inventory")
+        grid = json.loads(json.dumps(card["table"]))
+        self.assertEqual((grid["row_filter"], grid["sortable"]), ("Place", True))
+        first = grid["rows"][0]
+        self.assertEqual(
+            (first["group"], first["cells"]["worth"]["text"], first["cells"]["short"]["text"]),
+            ("Fridge", "RM 15.00", "1"),
+        )
+        self.assertIn("0123456789", first["search"])
+        self.assertTrue(any(d.get("id") == "stock-journal" for d in walk(inventory)))
+
     def test_the_matrix_has_a_search_box_that_matches_items_and_stores(self) -> None:
         item = self.db.add_item("Fresh milk", brand="Example", size="1L", category="Dairy")
         jaya = next(v for v in self.db.vendors() if v.key == "jaya-grocer")
