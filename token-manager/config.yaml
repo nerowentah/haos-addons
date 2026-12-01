@@ -1,20 +1,20 @@
-name: "API Key Manager"
-version: "0.1.12"
-slug: "api_key_manager"
+name: "Token Manager"
+version: "0.2.0"
+slug: "token_manager"
 description: >-
   Every Home Assistant user's long-lived access tokens (API keys) in one
   place: description, owner, created, last used and from where, with
   automatic flags for unused, vague and admin keys and a review state and
   note for each one. Login sessions can be listed too. Read-only.
-url: "https://github.com/nerowentah/haos-addons/tree/main/api-key-manager"
-image: "ghcr.io/nerowentah/api-key-manager"
+url: "https://github.com/nerowentah/haos-addons/tree/main/token-manager"
+image: "ghcr.io/nerowentah/token-manager"
 arch:
   - aarch64
   - amd64
 init: false
 ingress: true
 panel_icon: mdi:key-chain
-panel_title: API Keys
+panel_title: Tokens
 homeassistant_api: true
 hassio_api: true
 map:

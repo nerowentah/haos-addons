@@ -13,7 +13,7 @@ reproduce. Leave out real tokens, passwords, account numbers and hostnames.
 | --- | --- |
 | Supervisor token (Home Assistant and Supervisor API) | all |
 | Supervisor `manager` role (read disk usage, list and delete backups) | HA Storage Optimizer |
-| Home Assistant `/config`, read-only (`.storage/auth`) | API Key Manager |
+| Home Assistant `/config`, read-only (`.storage/auth`) | Token Manager |
 | Home Assistant `/config`, read-write (`configuration.yaml`) | Cloudflare Tunnel, SSL Cert Manager |
 | Home Assistant `/config`, read-write (log and text-to-speech cache files on a fixed list only) | HA Storage Optimizer |
 | `/ssl`, read-write (certificates and private keys) | Cloudflare Tunnel, SSL Cert Manager |

@@ -33,7 +33,7 @@ updates:
   # shared base-image bump is reviewed once instead of nine times.
   - package-ecosystem: "docker"
     directories:
-      - "/api-key-manager"
+      - "/token-manager"
       - "/cloudflare-tunnel"
       - "/grocery-price-tracker"
       - "/lg-webos-devmode-mgmt"

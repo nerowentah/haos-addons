@@ -1,4 +1,4 @@
-# API Key Manager
+# Token Manager
 
 A **long-lived access token** is Home Assistant's API key. Anyone can create one under **Profile → Security**, and it works for 10 years with the full rights of its user. Home Assistant only shows you your own keys, so an administrator can't see what keys other people have made. This app lists every user's keys in one panel and lets you review each one.
 
@@ -8,8 +8,8 @@ A **long-lived access token** is Home Assistant's API key. Anyone can create one
    ```
    https://github.com/nerowentah/haos-addons
    ```
-2. Install **API Key Manager** and **Start** it. No configuration is needed.
-3. Open **API Keys** from the sidebar. Only administrators see it.
+2. Install **Token Manager** and **Start** it. No configuration is needed.
+3. Open **Tokens** from the sidebar. Only administrators see it.
 
 ## Configuration
 

@@ -19,7 +19,6 @@ APP_DIR = Path("rootfs") / "app"
 
 ALL = "*"
 WITH_SUPERVISOR = (
-    "api-key-manager",
     "cloudflare-tunnel",
     "grocery-price-tracker",
     "mobile-device-manager",
@@ -28,6 +27,7 @@ WITH_SUPERVISOR = (
     "ssl-cert-manager",
     "storage-optimizer",
     "tnb-usage-checker",
+    "token-manager",
 )
 # Shared file -> the apps that ship it (ALL: every folder with a config.yaml).
 SHARED: dict[str, tuple[str, ...] | str] = {

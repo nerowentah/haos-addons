@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- **Renamed from API Key Manager to Token Manager.** The slug (`token_manager`) and image changed, so Home Assistant sees a new app: install Token Manager, then uninstall the old one. Review states and notes are not carried over.
+
 ## 0.1.12
 
 - Shared panel update: tables can have tabs, sortable headings and dropdown filters (used by Grocery Price Tracker).
