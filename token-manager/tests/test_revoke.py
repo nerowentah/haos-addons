@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 
@@ -21,7 +22,9 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "auth.json"
 NOW = datetime(2026, 11, 9, tzinfo=UTC)
 
 
-def session(token_id: str, user: str, last_used: str | None, created: str = "2026-01-01T00:00:00+00:00") -> dict:
+def session(
+    token_id: str, user: str, last_used: str | None, created: str = "2026-01-01T00:00:00+00:00"
+) -> dict[str, Any]:
     return {
         "id": token_id, "user_id": user, "client_id": f"https://{token_id}.example/", "client_name": None,
         "client_icon": None, "token_type": "normal", "created_at": created, "access_token_expiration": 1800.0,
@@ -30,8 +33,8 @@ def session(token_id: str, user: str, last_used: str | None, created: str = "202
     }  # fmt: skip
 
 
-def document() -> dict:
-    doc = json.loads(FIXTURE.read_text(encoding="utf-8"))
+def document() -> dict[str, Any]:
+    doc: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
     doc["data"]["refresh_tokens"] += [
         session("s-old", "user-owner", "2026-06-01T00:00:00+00:00"),
         session("s-older", "user-owner", "2026-03-01T00:00:00+00:00"),

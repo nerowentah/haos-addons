@@ -101,7 +101,7 @@ class AppTest(unittest.TestCase):
         text = self._state_text()
         self.assertIn('"Revoke"', text)
         self.assertIn("Stale sessions", text)
-        self.app.start_revoke = lambda ids, what: self.started.append((ids, what))  # type: ignore[method-assign]
+        self.app.start_revoke = lambda token_ids, what: self.started.append((token_ids, what))  # type: ignore[method-assign]
         self.started: list[tuple[list[str], str]] = []
         self._action("revoke", key="llat-test")
         self.assertEqual(self.started[0][0], ["llat-test"])
@@ -114,7 +114,7 @@ class AppTest(unittest.TestCase):
             {**RESOLVED, "allow_revoke": True, "auto_cleanup": True, "stale_session_days": 30, "cleanup_hour": 3}
         )
         started: list[list[str]] = []
-        self.app.start_revoke = lambda ids, what: started.append(ids)  # type: ignore[method-assign]  # noqa: ARG005
+        self.app.start_revoke = lambda token_ids, what: started.append(token_ids)  # type: ignore[method-assign]  # noqa: ARG005
         self.app.cleanup_candidates = lambda: [self.app.snapshot.keys[0]]  # type: ignore[method-assign,union-attr]
         wrong_hour = datetime(2026, 11, 9, 14, 0).astimezone()
         self.app.maybe_cleanup(wrong_hour)
