@@ -11,7 +11,6 @@ import compare
 import units
 from db import COUNTRIES, CURRENCY, SYMBOL, DatabaseError, InventoryRow, Item, Offer, Vendor, VendorSpec
 from fx import KEEP_DAYS, Rates
-from pricecatcher import PREMISE_TYPES
 from vendors import ADAPTERS, OUTLETS, host_matches
 from webui import (
     PanelArgs,
@@ -280,36 +279,52 @@ def state(app: App) -> dict[str, object]:
     inventory = db.inventory()
     by_vendor = {v.id: v for v in vendors}
     by_item = {i.id: i for i in items}
-    pc_links = {i.id: db.item_pc_links(i.id) for i in items}
-    codes = sorted({c for links in pc_links.values() for c in links})
-    pc_all = db.latest_pc_prices(codes, PREMISE_TYPES)
-    pc_prices = {iid: [p for p in pc_all if p.item_code in links] for iid, links in pc_links.items()}
-    prices = compare.build(
-        items, offers, vendors, inventory, pc_prices, parse_days=app.config.price_parse_days, now=app.clock()
-    )
+    prices = compare.build(items, offers, vendors, inventory, parse_days=app.config.price_parse_days, now=app.clock())
     baskets = compare.baskets(prices)
     rates = app.rates if app.config.fx else None
     view = View(app, prices, rates, app.config.display_currency)
     sections = [
-        {"title": "Overview", "icon": "mdi:cart", "cards": _overview_cards(view, baskets, offers, vendors)},
         {
+            "page": "comparison",
             "title": "Price comparison",
             "icon": "mdi:format-list-checks",
             "cards": _matrix_cards(view, vendors, by_vendor),
         },
-        {"title": "Cheapest to buy", "icon": "mdi:basket", "cards": _cheapest_cards(view, baskets)},
         {
+            "page": "comparison",
+            "title": "Cheapest to buy at each store",
+            "icon": "mdi:basket",
+            "cards": [_store_picks_card(view)],
+        },
+        {
+            "page": "overview",
+            "title": "Overview",
+            "icon": "mdi:cart",
+            "cards": _overview_cards(view, baskets, offers, vendors),
+        },
+        {"page": "overview", "title": "Cheapest to buy", "icon": "mdi:basket", "cards": _cheapest_cards(view, baskets)},
+        {
+            "page": "overview",
             "title": "Product URLs",
             "icon": "mdi:link-variant",
             "cards": [_offers_card(view, offers, by_vendor, by_item)],
         },
-        {"title": "Home inventory", "icon": "mdi:fridge", "cards": _inventory_cards(view, inventory, by_item)},
-        {"title": "Vendors & sources", "icon": "mdi:store", "cards": _vendor_cards(view, vendors)},
+        {
+            "page": "overview",
+            "title": "Home inventory",
+            "icon": "mdi:fridge",
+            "cards": _inventory_cards(view, inventory, by_item),
+        },
+        {"page": "overview", "title": "Vendors & sources", "icon": "mdi:store", "cards": _vendor_cards(view, vendors)},
     ]
     to_buy = sum(1 for p in prices if p.need > 0)
     return {
         "title": TITLE,
         "subtitle": f"Version {app.version} · {len(items)} items tracked · {to_buy} to buy",
+        "pages": [
+            {"id": "comparison", "title": "Price comparison", "icon": "mdi:format-list-checks"},
+            {"id": "overview", "title": "Overview & settings", "icon": "mdi:cart"},
+        ],
         "sections": sections,
     }
 
@@ -382,20 +397,12 @@ def _overview_cards(
             button("run.due", "Check due now", icon="mdi:refresh"),
             button("run.validity", "Run validity check", icon="mdi:check-decagram"),
             button(
-                "run.pricecatcher",
-                "Import PriceCatcher",
-                icon="mdi:database",
-                disabled=not app.config.pricecatcher,
-                reason="PriceCatcher is switched off",
-            ),
-            button(
                 "run.fx",
                 "Update exchange rate",
                 icon="mdi:sync",
                 disabled=not app.config.fx,
                 reason="The exchange rate is switched off",
             ),
-            _search_button(),
         ],
     }
     if app.busy:
@@ -622,7 +629,7 @@ def _cheapest_cards(view: View, baskets: Sequence[compare.Basket]) -> list[dict[
 def _matrix_cell(
     view: View, row: compare.PriceRow | None, value: float | None, low: float | None, high: float | None
 ) -> dict[str, object]:
-    """One store's cell: its price, where (online or the PriceCatcher area), tinted when cheapest or dearest."""
+    """One store's cell: its price, tinted when cheapest or dearest."""
 
     if row is None:
         return cell("N/A", tone="off")
@@ -633,7 +640,7 @@ def _matrix_cell(
         fill = "good" if value <= low else "bad" if value >= high else ""
     return cell(
         _money(row.currency, row.price),
-        sub=_subs(row.area if row.area != "online" else "", _approx(view.rates, row.currency, row.price)),
+        sub=_approx(view.rates, row.currency, row.price),
         fill=fill,
         flag="promo" if row.regular_price else "",
         url=row.url if row.url.startswith("https://") else "",
@@ -643,7 +650,7 @@ def _matrix_cell(
 def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Vendor]) -> list[dict[str, object]]:
     """The price comparison: one row per item, the cheapest first, then every store side by side."""
 
-    groups = compare.matrix_columns(view.prices, vendors)
+    groups = compare.matrix_columns(vendors)
     display = view.display
     rows = []
     latest = ""
@@ -673,10 +680,7 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
             cheapest = cell(
                 f"{'≈ ' if approx else ''}{_money(display, best_value)}",
                 chip=best_row.group or best_row.store,
-                sub=_subs(
-                    best_row.area if best_row.area != "online" else "",
-                    _money(best_row.currency, best_row.price) if approx else "",
-                ),
+                sub=_money(best_row.currency, best_row.price) if approx else "",
                 fill="best",
                 strong=True,
             )
@@ -730,17 +734,13 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
     columns = [
         column("item", "Item", sticky=True),
         column("cheapest", "Cheapest!", align="center", sticky=True, fill="best"),
-        *(
-            column(f"s{index}", g.group if g.online else f"{g.group} ¹", align="right")
-            for index, g in enumerate(groups)
-        ),
+        *(column(f"s{index}", g.group, align="right", group=g.group) for index, g in enumerate(groups)),
     ]
     note = f"Last updated: {_when(latest)}" if latest else ""
     note = _subs(
         note,
         f"green = cheapest, red = dearest in each row (compared in {SYMBOL.get(display, display)}"
         + (" with the day's exchange rate)" if view.rates else "; no exchange rate yet)"),
-        "¹ PriceCatcher shop prices" if any(not g.online for g in groups) else "",
     )
     cards: list[dict[str, object]] = [
         {
@@ -748,7 +748,7 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
             "wide": True,
             "title": "Price comparison",
             "icon": "mdi:format-list-checks",
-            "subtitle": "Every tracked item at every store, the cheapest first; scroll sideways for more stores",
+            "subtitle": "Like a spreadsheet: click a heading to sort, pick one store, or search; Enter searches the shops",
             "stats": [
                 stat("Items", len(view.prices)),
                 stat("To buy", sum(1 for p in view.prices if p.need > 0)),
@@ -762,6 +762,8 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
                 note=note,
                 search="Search items or stores; Enter searches the shops",
                 search_action="search.run",
+                sortable=True,
+                column_filter="Store",
             ),
             "actions": [
                 button(
@@ -778,6 +780,81 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
         if selected is not None:
             cards.append(_item_detail_card(view, selected))
     return cards
+
+
+def _next_best(pick: compare.StorePick) -> dict[str, object]:
+    """The next-best store's price for a pick, and how much the pick saves."""
+
+    beat = pick.next_best
+    if beat is None:
+        return cell("Only store", tone="off")
+    saving = beat.price - pick.row.price
+    return cell(
+        _money(pick.currency, beat.price),
+        sub=_subs(beat.group, f"saves {_money(pick.currency, saving)}" if saving > 0 else "same price"),
+    )
+
+
+def _store_picks_card(view: View) -> dict[str, object]:
+    """What to buy at each store: the items it sells cheaper than any other store (switch stores with the dropdown)."""
+
+    picks = compare.cheapest_by_store(view.prices)
+    rows = []
+    for pick in picks:
+        entry, row = pick.entry, pick.row
+        need = entry.need
+        total = view.money(pick.currency, round(row.price * need, 2)) if need > 0 else None
+        price = view.money(pick.currency, row.price)
+        rows.append(
+            table_row(
+                f"{pick.group}:{pick.currency}:{entry.item.id}",
+                {
+                    "store": cell(pick.group, sub=pick.currency),
+                    "item": cell(entry.item.name, sub=entry.item.size or entry.item.brand, strong=True),
+                    "price": cell(
+                        price["text"],
+                        sub=_subs(
+                            f"was {_money(pick.currency, row.regular_price)}" if row.regular_price else "",
+                            str(price["sub"]),
+                        ),
+                        strong=True,
+                        fill="good",
+                        url=row.url if row.url.startswith("https://") else "",
+                    ),
+                    "unit": _unit(row.unit_price, row.unit_label, pick.currency) if row.unit_price else "-",
+                    "need": _qty(need) if need > 0 else "-",
+                    "total": cell(total["text"], sub=str(total["sub"])) if total else "-",
+                    "next": _next_best(pick),
+                },
+                search=f"{pick.group} {entry.item.name} {entry.item.brand} {entry.item.size} {entry.item.category}",
+                group=pick.group,
+            )
+        )
+    stores = {p.group for p in picks}
+    return {
+        "id": "store-picks",
+        "wide": True,
+        "title": "Cheapest to purchase at each store",
+        "icon": "mdi:basket",
+        "subtitle": "Items where the store has the lowest price (RM with RM, S$ with S$); the dropdown switches stores",
+        "stats": [stat("Stores with a cheapest item", len(stores)), stat("Cheapest picks", len(picks))],
+        "table": table(
+            [
+                column("store", "Store", sticky=True),
+                column("item", "Item", sticky=True),
+                column("price", "Price", align="right"),
+                column("unit", "Unit price", align="right"),
+                column("need", "To buy", align="right"),
+                column("total", "Total", align="right"),
+                column("next", "Next best", align="right"),
+            ],
+            rows,
+            empty="No cheapest picks yet: they appear once an item has a current price at a store.",
+            search="Search stores or items",
+            sortable=True,
+            row_filter="Store",
+        ),
+    }
 
 
 def _add_urls_button(
@@ -809,10 +886,7 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
                 {
                     "store": cell(
                         row.store,
-                        sub=_subs(
-                            "PriceCatcher" if row.kind == "pricecatcher" else "",
-                            "cheapest anywhere" if is_overall else "",
-                        ),
+                        sub="cheapest anywhere" if is_overall else "",
                         url=row.url if row.url.startswith("https://") else "",
                     ),
                     "price": cell(
@@ -838,8 +912,6 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
     for points in history.values():
         for day, price in points:
             daily[day] = min(daily.get(day, price), price)
-    pc_links = app.db.item_pc_links(item.id)
-    pc_label = app.db.pc_item_name(pc_links[0]) if pc_links else ""
     return {
         "id": f"item-{item.id}",
         "wide": True,
@@ -848,7 +920,6 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
         "subtitle": "Every store's price, cheapest first per currency (greyed out: not used for the cheapest view)",
         "stats": [
             stat("Cheapest anywhere", view.anywhere(entry)["text"]),
-            stat("PriceCatcher item", pc_label or "Not linked"),
             stat("Target", item.target_price),
         ],
         "table": table(
@@ -860,7 +931,7 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
                 column("checked", "Checked"),
             ],
             rows,
-            empty="No prices yet: add store URLs, track a search result or link a PriceCatcher item.",
+            empty="No prices yet: add store URLs or track a search result.",
         ),
         "chart": chart(
             "Cheapest price, last 30 days",
@@ -870,24 +941,6 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
         ),
         "actions": [
             _add_urls_button(item),
-            button(
-                "item.pc_link",
-                "Link PriceCatcher",
-                {"id": str(item.id)},
-                icon="mdi:database",
-                form=[
-                    field(
-                        "pc_item",
-                        "PriceCatcher item",
-                        "search",
-                        source="pc_items",
-                        value=str(pc_links[0]) if pc_links else "",
-                        value_label=pc_label,
-                        description="Malaysia only; leave empty to unlink",
-                    )
-                ],
-                form_title=f"PriceCatcher item for {item.name}",
-            ),
             button("item.hide", "Close", icon="mdi:close"),
         ],
     }
@@ -1258,7 +1311,7 @@ def _vendor_cards(view: View, vendors: Sequence[Vendor]) -> list[dict[str, objec
         vendors_card["notice"] = notice(
             f"Set postcode_my / postcode_sg in the Configuration tab for {', '.join(missing_postcode)}", "warn"
         )
-    return [vendors_card, _fx_card(view), _pricecatcher_card(app), _settings_card(view), _phones_card(app)]
+    return [vendors_card, _fx_card(view), _settings_card(view), _phones_card(app)]
 
 
 def _fx_card(view: View) -> dict[str, object]:
@@ -1308,65 +1361,6 @@ def _fx_card(view: View) -> dict[str, object]:
     return card
 
 
-def _pricecatcher_card(app: App) -> dict[str, object]:
-    areas = app.db.areas()
-    area_rows = [
-        table_row(
-            str(a.id),
-            {"area": a.label},
-            actions=[button("area.delete", "Remove", {"id": str(a.id)}, icon="mdi:delete", danger=True)],
-        )
-        for a in areas
-    ]
-    last_pc = app.db.last_run("pricecatcher")
-    card: dict[str, object] = {
-        "id": "pricecatcher",
-        "wide": True,
-        "title": "KPDN PriceCatcher (Malaysia)",
-        "icon": "mdi:database",
-        "subtitle": "Official prices from supermarkets and hypermarkets, data.gov.my (CC BY 4.0)",
-        "stats": [
-            stat("Stores known", app.db.premise_count()),
-            stat("Prices kept", app.db.pc_price_count()),
-            stat("Last import", _when(last_pc.finished) if last_pc else "-"),
-            stat("Result", last_pc.message[:60] if last_pc else "-"),
-        ],
-        "table": table(
-            [column("area", "Areas imported")],
-            area_rows,
-            empty="No area yet: add the districts you shop in (a whole state is much larger).",
-        ),
-        "actions": [
-            button(
-                "area.add",
-                "Add area",
-                icon="mdi:plus",
-                form=[
-                    field(
-                        "area",
-                        "State or district",
-                        "search",
-                        source="areas",
-                        required=True,
-                        description="The list fills after the first import",
-                    ),
-                ],
-                form_title="Add a PriceCatcher area",
-            ),
-            button(
-                "run.pricecatcher",
-                "Import now",
-                icon="mdi:database",
-                disabled=not app.config.pricecatcher,
-                reason="PriceCatcher is switched off",
-            ),
-        ],
-    }
-    if not app.config.pricecatcher:
-        card["notice"] = notice("PriceCatcher is switched off in the settings below", "neutral")
-    return card
-
-
 def _settings_card(view: View) -> dict[str, object]:
     config = view.app.config
     return {
@@ -1390,13 +1384,6 @@ def _settings_card(view: View) -> dict[str, object]:
                 config.fx,
                 f"Daily after {config.fx_hour}:00",
                 icon="mdi:cash-clock",
-            ),
-            switch(
-                "opt:pricecatcher",
-                "PriceCatcher import",
-                config.pricecatcher,
-                f"Daily after {config.pricecatcher_hour}:00",
-                icon="mdi:database",
             ),
             switch(
                 "opt:notify_on_price_drop",
@@ -1440,7 +1427,6 @@ def _phones_card(app: App) -> dict[str, object]:
 # -- toggles ---------------------------------------------------------------------------------------------------
 OPTION_TOGGLES = {
     "opt:fx": "fx",
-    "opt:pricecatcher": "pricecatcher",
     "opt:notify_on_price_drop": "notify_on_price_drop",
     "opt:notify_on_failure": "notify_on_failure",
 }
@@ -1526,9 +1512,6 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
         if action_id == "run.validity":
             app.enqueue("Validity check", app.job_validity)
             return "Checking every vendor"
-        if action_id == "run.pricecatcher":
-            app.enqueue("PriceCatcher import", app.job_pricecatcher)
-            return "Importing PriceCatcher (a 45 MB file; takes a minute)"
         if action_id == "run.fx":
             app.enqueue("Exchange rate", app.job_fx)
             return "Fetching today's exchange rate"
@@ -1580,9 +1563,6 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
         if action_id == "item.hide":
             app.selected_item = None
             return None
-        if action_id == "item.pc_link":
-            db.set_item_pc_link(_id(args), _optional_id(args, "pc_item"))
-            return "Saved"
         # -- offers
         if action_id == "offer.add":
             return _add_urls(app, [args.url("url")], _linked_item(app, args))
@@ -1699,17 +1679,6 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
             vendor_id = _id(args)
             app.enqueue(f"Check vendor {vendor_id}", lambda: app.job_probe(vendor_id))
             return "Checking the vendor…"
-        # -- areas
-        if action_id == "area.add":
-            raw = args.text("area", max_len=120, required=True)
-            state_name, _sep, district = raw.partition("|")
-            if (state_name, district) not in {(s, d) for s, d in db.districts()} | {(s, "") for s in db.states()}:
-                raise PanelError("Pick a state or district from the list")
-            db.add_area(state_name, district)
-            return "Added; it is imported on the next PriceCatcher run"
-        if action_id == "area.delete":
-            db.delete_area(_id(args))
-            return "Removed"
     except DatabaseError as err:
         raise PanelError(str(err)) from err
     raise PanelError("Unknown action; reload the page")
@@ -1720,11 +1689,4 @@ def options(app: App, source: str, query: str) -> list[dict[str, str]]:
     db = app.db
     if source == "items":
         return [option(i.id, i.name, " · ".join(x for x in (i.brand, i.size) if x)) for i in db.search_items(query)]
-    if source == "pc_items":
-        return [option(code, f"{name} ({unit})", category) for code, name, unit, category in db.search_pc_items(query)]
-    if source == "areas":
-        needle = query.strip().lower()
-        out = [option(f"{s}|", f"{s} (whole state)") for s in db.states() if needle in s.lower()]
-        out += [option(f"{s}|{d}", f"{d}, {s}") for s, d in db.districts() if needle in f"{d} {s}".lower()]
-        return out[:50]
     return []

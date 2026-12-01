@@ -1,10 +1,10 @@
 name: "Grocery Price Tracker"
-version: "0.5.0"
+version: "0.6.0"
 slug: "grocery_price_tracker"
 description: >-
   Compare grocery prices across Malaysian and Singapore supermarkets (Lotus's,
-  Village Grocer, Jaya Grocer, AEON, FairPrice, Cold Storage, Sheng Siong,
-  Venus Beauty and KPDN PriceCatcher): a tracking list with a price matrix,
+  Village Grocer, Jaya Grocer, AEON, Mydin, Giant, FairPrice, Cold Storage, Sheng Siong,
+  and Venus Beauty): a tracking list with a price matrix,
   the cheapest store to buy from (RM and S$, converted with the daily
   exchange rate), product URLs with validity checks and a home inventory,
   kept in a local SQLite database.
@@ -28,8 +28,6 @@ options:
   postcode_sg: ""
   price_parse_days: 7
   validity_check_hour: 4
-  pricecatcher: true
-  pricecatcher_hour: 13
   history_days: 180
   db_location: data
   fx: true
@@ -43,8 +41,6 @@ schema:
   postcode_sg: match(^(\d{6})?$)?
   price_parse_days: int(1,30)
   validity_check_hour: int(0,23)
-  pricecatcher: bool
-  pricecatcher_hour: int(0,23)
   history_days: int(30,730)
   db_location: list(data|share)
   fx: bool

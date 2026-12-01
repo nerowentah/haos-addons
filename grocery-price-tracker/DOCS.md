@@ -19,8 +19,6 @@ postcode_my: "50000"
 postcode_sg: ""
 price_parse_days: 7
 validity_check_hour: 4
-pricecatcher: true
-pricecatcher_hour: 13
 history_days: 180
 db_location: data
 notify_on_failure: true
@@ -33,8 +31,6 @@ notify_on_price_drop: true
 | `postcode_sg` | empty | 6-digit Singapore postal code. |
 | `price_parse_days` | `7` | Every tracked product URL is read again this often (1-30 days). The checks are spread over the period. |
 | `validity_check_hour` | `4` | Hour of the daily validity check (0-23). |
-| `pricecatcher` | `true` | Import KPDN PriceCatcher for the areas chosen in the panel. |
-| `pricecatcher_hour` | `13` | Hour of the daily PriceCatcher import. New data is published around noon. |
 | `history_days` | `180` | Price history older than this is deleted (30-730). |
 | `db_location` | `data` | `data`: `/data/prices.db`, which is part of the app's backups. `share`: `/share/grocery-price-tracker/prices.db`. Changing it takes effect after a restart and does not move an existing database. |
 | `fx` | `true` | Fetch the SGD/MYR exchange rate once a day, so every price is also shown converted. |
@@ -52,10 +48,11 @@ Every section has the same layout: one wide card with its buttons in the header,
 
 - **Overview:** what there is to buy, the cheapest basket in RM and in S$, the cheapest anywhere, the exchange rate and the next check.
 - **Cheapest to buy:** this section works from the items with a quantity to buy. It shows the cheapest vendor for each item, the **cheapest split** across stores (each item where it is cheapest), and every store's total, the best single store first, with what it does not stock. Prices are ranked within one currency; **Cheapest anywhere** converts with the day's exchange rate and is marked ≈.
-- **Price comparison:** your items, one row each, laid out like a price-comparison site. A green **Cheapest!** column shows the lowest price anywhere (converted to your display currency, with the store and area), then every store follows side by side, tinted green where it is cheapest and red where it is dearest, **N/A** where it has no price and **promo** on promotion prices. PriceCatcher shops share their chain's column. The item and cheapest columns stay put while you scroll sideways. The search box above it filters the rows as you type (item name, brand, size, category or store); press **Enter** to search every shop online for that word (the results take a minute or two, as each shop is asked at most once a minute), and **Track** a result to add it (with no item picked, a new item is made from the product's name). Each item has an optional brand, size, target price and quantity to buy. **Prices** shows every vendor's price (price, promotion, unit price, stock, last check) and a 30-day chart. **Search all vendors** searches the vendors that have a search; **Track** links a result to an item.
+- **Pages:** the panel has two tabs. **Price comparison** holds the table below and *Cheapest to buy at each store*; **Overview & settings** holds everything else.
+- **Price comparison:** your items, one row each, laid out like a spreadsheet and a price-comparison site. Click a column heading to sort by it (click again to reverse, a third time to clear); the **Store** dropdown shows only one store's column next to the item and the cheapest price. A green **Cheapest!** column shows the lowest price anywhere (converted to your display currency, with the store), then every store follows side by side, tinted green where it is cheapest and red where it is dearest, **N/A** where it has no price and **promo** on promotion prices. The item and cheapest columns stay put while you scroll sideways. The search box above it filters the rows as you type (item name, brand, size, category or store); press **Enter** to search every shop online for that word (the results take a minute or two, as each shop is asked at most once a minute), and **Track** a result to add it (with no item picked, a new item is made from the product's name). **Cheapest to buy at each store** lists, per store, the items where it has the lowest price (within RM or within S$), the quantity to buy with its total and the next-best store's price; its **Store** dropdown switches stores. Each item has an optional brand, size, target price and quantity to buy. **Prices** shows every vendor's price (price, promotion, unit price, stock, last check) and a 30-day chart. **Search all vendors** searches the vendors that have a search; **Track** links a result to an item.
 - **Product URLs:** one row per product page. **Add several URLs** takes one address per line, from any shops, for one tracking-list item: every shop's page for the same product. The item's **Prices** view then lists them cheapest first, with unit prices. **Enter price** stores a price you type in, for a shop that cannot be read. The columns are **Valid** (✓ when the last check read a price), the last check and its result, **Price changed** and **Next check**. **Check now** reads one at once.
 - **Home inventory:** what is at home, where it is, when it expires and the least to keep. For things you buy again and again, paste the store pages (one per line, from any shops) in the row's form or with **Add store URLs**: the row gets a tracking-list item of its own, every page is read now and on the regular schedule, and the row shows where it is cheapest right now. When a row drops below the minimum, the shortfall is added to what you need to buy.
-- **Vendors & sources:** each vendor's country, status, outlet and postcode (**Edit** turns a vendor on or off, and sets a custom vendor's country). The exchange rate card shows today's rate both ways and its history. Here you can also choose the PriceCatcher areas (districts are much smaller than whole states), set the notification switches and pick the phones that get notified.
+- **Vendors & sources:** each vendor's country, status, outlet and postcode (**Edit** turns a vendor on or off, and sets a custom vendor's country). The exchange rate card shows today's rate both ways and its history. Here you can also set the notification switches and pick the phones that get notified.
 
 ## How each vendor is read
 
@@ -69,13 +66,14 @@ Every section has the same layout: one wide card with its buttons in the header,
 | FairPrice | schema.org JSON-LD on product pages | add by URL. Its site search is disallowed by robots.txt. |
 | Lotus's | Product page data | add by URL. Its `/api/` is disallowed by robots.txt. |
 | AEON (myAEON2go) | Product page data | add by URL. See *Blocked* below. |
+| Mydin, Giant (Malaysia), Giant (Singapore) | None readable (script-rendered or promotions-only sites) | enter prices by hand with **Enter price** on a product URL |
 | Your own vendor | Shopify JSON, or product page data (JSON-LD, Next.js, OpenGraph) | add by URL |
 
 Village Grocer and Jaya Grocer run one storefront per outlet, and each outlet has its own prices. Pick yours with **Edit** on the vendor. These sites resolve a postcode in the browser, so the app cannot choose the outlet from the postcode alone.
 
 **Rate limit:** the app sends at most one request a minute to each shop, robots.txt included. A run takes the shops in turn, so many URLs at one shop take about a minute each, while different shops are read side by side.
 
-**Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt. The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this. Use **Enter price** on its product URL to compare it anyway: the price counts until it is older than twice the parse interval, and the row shows ✎. Its physical stores are also covered by PriceCatcher.
+**Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt. The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this (DataDome). Use **Enter price** on its product URL to compare it anyway: the price counts until it is older than twice the parse interval, and the row shows ✎.
 
 ## Good to know
 
@@ -83,4 +81,3 @@ Village Grocer and Jaya Grocer run one storefront per outlet, and each outlet ha
 - **Exchange rate:** the daily SGD/MYR rate comes from ExchangeRate-API's free aggregated market rate, then the European Central Bank (Frankfurter) and Bank Negara Malaysia as fallbacks. BNM's API answers some automated clients with a Cloudflare challenge; that is reported, not worked around. A converted price is always marked ≈.
 - Prices are kept per vendor in their own currency. The unit price (per 100 g, per L or per piece) comes from the vendor when it states one, otherwise from the pack size in the product name.
 - A product URL whose check fails keeps its last good price, but it is marked not valid and left out of the cheapest views until a check works again. The daily validity check retries it.
-- PriceCatcher is Malaysia's price-surveillance data, published by KPDN and DOSM under CC BY 4.0. Its prices are from surveyed shelves, not online stores.

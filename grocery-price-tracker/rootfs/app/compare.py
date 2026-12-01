@@ -14,23 +14,19 @@ import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-import units
-from db import CURRENCY, InventoryRow, Item, Offer, PcPrice, Vendor
+from db import CURRENCY, InventoryRow, Item, Offer, Vendor
 from fx import Rates
 
-PC_STALE_DAYS = 14
-MAX_PC_COLUMNS = 10
-# an online vendor and the PriceCatcher shops of the same chain share one column in the price matrix
+# vendors of one chain share one column in the price matrix
 VENDOR_CHAIN = {"lotuss": "Lotus's", "aeon": "AEON", "jaya-grocer": "Jaya Grocer", "village-grocer": "Village Grocer"}
 
 
 @dataclass(frozen=True, slots=True)
 class PriceRow:
-    """One price of one item at one store (an online vendor or a PriceCatcher premise)."""
+    """One price of one item at one vendor."""
 
-    store_key: str  # "v:<vendor id>" or "pc:<premise code>"
+    store_key: str  # "v:<vendor id>"
     store: str
-    kind: str  # online | pricecatcher
     currency: str
     price: float
     regular_price: float | None
@@ -42,8 +38,7 @@ class PriceRow:
     usable: bool
     note: str = ""
     offer_id: int | None = None
-    group: str = ""  # the matrix column: the chain (online vendor and PriceCatcher shops together)
-    area: str = ""  # where: "online" or the PriceCatcher district
+    group: str = ""  # the matrix column: the vendor's chain
 
     @property
     def rank_key(self) -> tuple[float, float]:
@@ -147,7 +142,6 @@ def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -
     return PriceRow(
         store_key=f"v:{vendor.id}",
         store=vendor.name,
-        kind="online",
         currency=offer.currency or vendor.currency,
         price=offer.price,
         regular_price=offer.regular_price,
@@ -160,34 +154,6 @@ def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -
         note=note,
         offer_id=offer.id,
         group=VENDOR_CHAIN.get(vendor.key, vendor.name),
-        area="online",
-    )
-
-
-def pc_row(price: PcPrice, today: dt.date) -> PriceRow:
-    size = units.parse_size(price.unit)
-    unit = units.unit_price(price.price, size)
-    try:
-        age = (today - dt.date.fromisoformat(price.day)).days
-    except ValueError:
-        age = PC_STALE_DAYS + 1
-    usable = age <= PC_STALE_DAYS
-    return PriceRow(
-        store_key=f"pc:{price.premise_code}",
-        store=f"{price.premise} ({price.district})" if price.district else price.premise,
-        kind="pricecatcher",
-        currency=CURRENCY["MY"],
-        price=price.price,
-        regular_price=None,
-        unit_price=unit[0] if unit else None,
-        unit_label=unit[1] if unit else "",
-        url="",
-        in_stock=None,
-        checked=price.day,
-        usable=usable,
-        note="" if usable else "stale",
-        group=price.chain or price.premise,
-        area=price.district or price.premise,
     )
 
 
@@ -196,12 +162,11 @@ def build(  # noqa: PLR0913 - everything the view combines
     offers: Sequence[Offer],
     vendors: Sequence[Vendor],
     inventory: Sequence[InventoryRow],
-    pc_prices: dict[int, list[PcPrice]],
     *,
     parse_days: int,
     now: dt.datetime | None = None,
 ) -> list[ItemPrices]:
-    """Every item with all its prices (``pc_prices``: item id -> its PriceCatcher prices)."""
+    """Every item with all its prices."""
 
     moment = now or dt.datetime.now(dt.UTC)
     by_vendor = {v.id: v for v in vendors}
@@ -215,7 +180,6 @@ def build(  # noqa: PLR0913 - everything the view combines
             row = offer_row(offer, vendor, moment, parse_days)
             if row is not None:
                 entry.rows.append(row)
-        entry.rows.extend(pc_row(p, moment.date()) for p in pc_prices.get(item.id, []))
         entry.rows.sort(key=lambda r: (not r.usable, r.currency, r.rank_key))
         out.append(entry)
     return out
@@ -284,12 +248,10 @@ class MatrixColumn:
 
     group: str
     currency: str
-    online: bool
 
 
-def matrix_columns(prices: Sequence[ItemPrices], vendors: Sequence[Vendor]) -> list[MatrixColumn]:
-    """The store columns: every enabled vendor (Malaysia first), then the PriceCatcher chains that have the
-    most of the items (an online vendor and its chain's shops share a column)."""
+def matrix_columns(vendors: Sequence[Vendor]) -> list[MatrixColumn]:
+    """The store columns: every enabled vendor (Malaysia first); vendors of one chain share a column."""
 
     columns: list[MatrixColumn] = []
     seen: set[str] = set()
@@ -297,13 +259,7 @@ def matrix_columns(prices: Sequence[ItemPrices], vendors: Sequence[Vendor]) -> l
         group = VENDOR_CHAIN.get(vendor.key, vendor.name)
         if group not in seen:
             seen.add(group)
-            columns.append(MatrixColumn(group, vendor.currency, online=True))
-    covered: dict[str, int] = {}
-    for entry in prices:
-        for group in {r.group for r in entry.rows if r.kind == "pricecatcher" and r.group not in seen}:
-            covered[group] = covered.get(group, 0) + 1
-    for group, _count in sorted(covered.items(), key=lambda pair: (-pair[1], pair[0]))[:MAX_PC_COLUMNS]:
-        columns.append(MatrixColumn(group, CURRENCY["MY"], online=False))
+            columns.append(MatrixColumn(group, vendor.currency))
     return columns
 
 
@@ -315,3 +271,42 @@ def cheapest_in(entry: ItemPrices, group: str) -> PriceRow | None:
     if usable:
         return min(usable, key=lambda r: r.rank_key)
     return rows[0] if rows else None
+
+
+@dataclass(frozen=True, slots=True)
+class StorePick:
+    """One item that is cheapest at one store (within its currency), and what the next-best store charges."""
+
+    group: str
+    currency: str
+    entry: ItemPrices
+    row: PriceRow
+    next_best: PriceRow | None
+
+
+def cheapest_by_store(prices: Sequence[ItemPrices]) -> list[StorePick]:
+    """For every store: the items it sells cheaper than any other store (equal prices count for each store).
+
+    Compared within one currency, like the shopping list; a store's cheapest offer of the chain counts.
+    """
+
+    picks: list[StorePick] = []
+    for entry in prices:
+        for currency in entry.currencies:
+            per_store: dict[str, PriceRow] = {}
+            for row in entry.rows:
+                if row.usable and row.currency == currency:
+                    current = per_store.get(row.group)
+                    if current is None or row.rank_key < current.rank_key:
+                        per_store[row.group] = row
+            if not per_store:
+                continue
+            lowest = min(row.price for row in per_store.values())
+            for group, row in per_store.items():
+                if row.price > lowest:
+                    continue
+                others = [r for g, r in per_store.items() if g != group]
+                next_best = min(others, key=lambda r: r.rank_key) if others else None
+                picks.append(StorePick(group, currency, entry, row, next_best))
+    picks.sort(key=lambda p: (p.currency != CURRENCY["MY"], p.group, p.entry.item.name.lower()))
+    return picks

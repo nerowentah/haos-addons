@@ -1,4 +1,4 @@
-"""The SQLite database: vendors, the tracking list, product URLs (offers), prices, home inventory, PriceCatcher.
+"""The SQLite database: vendors, the tracking list, product URLs (offers), prices, home inventory.
 
 One connection shared by the threads behind one lock; WAL journal; foreign keys
 on; schema versions in ``PRAGMA user_version``. Every query is parameterised.
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from config import DATA_DB, SHARE_DB
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 COUNTRIES = ("MY", "SG")
 CURRENCY = {"MY": "MYR", "SG": "SGD"}
 SYMBOL = {"MYR": "RM", "SGD": "S$"}
@@ -100,41 +100,6 @@ CREATE TABLE inventory (
   min_qty REAL NOT NULL DEFAULT 0,
   updated TEXT NOT NULL
 );
-CREATE TABLE areas (
-  id INTEGER PRIMARY KEY,
-  state TEXT NOT NULL,
-  district TEXT NOT NULL DEFAULT '',
-  UNIQUE (state, district)
-);
-CREATE TABLE pc_premises (
-  code INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  chain TEXT NOT NULL DEFAULT '',
-  premise_type TEXT NOT NULL DEFAULT '',
-  state TEXT NOT NULL DEFAULT '',
-  district TEXT NOT NULL DEFAULT '',
-  address TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE pc_items (
-  code INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  unit TEXT NOT NULL DEFAULT '',
-  item_group TEXT NOT NULL DEFAULT '',
-  category TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE pc_prices (
-  item_code INTEGER NOT NULL,
-  premise_code INTEGER NOT NULL,
-  day TEXT NOT NULL,
-  price REAL NOT NULL,
-  PRIMARY KEY (item_code, premise_code, day)
-);
-CREATE INDEX pc_prices_day ON pc_prices (day);
-CREATE TABLE item_pc_links (
-  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-  pc_item INTEGER NOT NULL,
-  PRIMARY KEY (item_id, pc_item)
-);
 CREATE TABLE runs (
   id INTEGER PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -160,6 +125,15 @@ CREATE TABLE fx_rates (
 );
 UPDATE offers SET currency = (SELECT v.currency FROM vendors v WHERE v.id = offers.vendor_id)
   WHERE EXISTS (SELECT 1 FROM vendors v WHERE v.id = offers.vendor_id AND v.currency != offers.currency);
+"""
+
+
+_SCHEMA_V4 = """
+DROP TABLE IF EXISTS item_pc_links;
+DROP TABLE IF EXISTS pc_prices;
+DROP TABLE IF EXISTS pc_items;
+DROP TABLE IF EXISTS pc_premises;
+DROP TABLE IF EXISTS areas;
 """
 
 
@@ -244,17 +218,6 @@ class InventoryRow:
 
 
 @dataclass(frozen=True, slots=True)
-class Area:
-    id: int
-    state: str
-    district: str
-
-    @property
-    def label(self) -> str:
-        return f"{self.district}, {self.state}" if self.district else f"{self.state} (whole state)"
-
-
-@dataclass(frozen=True, slots=True)
 class Rate:
     """One day's exchange rate: 1 ``base`` = ``rate`` ``quote``."""
 
@@ -276,22 +239,6 @@ class Run:
     changed: int
     errors: int
     message: str
-
-
-@dataclass(frozen=True, slots=True)
-class PcPrice:
-    """The latest PriceCatcher price of one item at one premise."""
-
-    item_code: int
-    item_name: str
-    unit: str
-    premise_code: int
-    premise: str
-    chain: str
-    district: str
-    state: str
-    day: str
-    price: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -457,6 +404,9 @@ class Database:
         if version < 3:  # noqa: PLR2004 - schema version
             # fx_rates: the daily exchange rate; prices take the currency of their store's country.
             self._conn.executescript(f"BEGIN; {_SCHEMA_V3} PRAGMA user_version = 3; COMMIT;")
+        if version < 4:  # noqa: PLR2004 - schema version
+            # the KPDN PriceCatcher import was removed: drop its tables
+            self._conn.executescript(f"BEGIN; {_SCHEMA_V4} PRAGMA user_version = 4; COMMIT;")
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -827,7 +777,6 @@ class Database:
     def prune_history(self, before_day: str) -> int:
         with self.tx() as conn:
             gone = conn.execute("DELETE FROM price_history WHERE day < ?", (before_day,)).rowcount
-            gone += conn.execute("DELETE FROM pc_prices WHERE day < ?", (before_day,)).rowcount
             conn.execute("DELETE FROM runs WHERE started < ?", (before_day,))
             return int(gone)
 
@@ -890,141 +839,6 @@ class Database:
     def delete_inventory(self, row_id: int) -> None:
         with self.tx() as conn:
             conn.execute("DELETE FROM inventory WHERE id = ?", (row_id,))
-
-    # -- PriceCatcher --------------------------------------------------------------------------------------
-    def areas(self) -> list[Area]:
-        return [
-            Area(r["id"], r["state"], r["district"]) for r in self._rows("SELECT * FROM areas ORDER BY state, district")
-        ]
-
-    def add_area(self, state: str, district: str) -> None:
-        try:
-            with self.tx() as conn:
-                conn.execute("INSERT INTO areas (state, district) VALUES (?, ?)", (state, district))
-        except sqlite3.IntegrityError as err:
-            raise DatabaseError("That area is already chosen") from err
-
-    def delete_area(self, area_id: int) -> None:
-        with self.tx() as conn:
-            conn.execute("DELETE FROM areas WHERE id = ?", (area_id,))
-
-    def replace_premises(self, rows: Sequence[tuple[int, str, str, str, str, str, str]]) -> None:
-        with self.tx() as conn:
-            conn.execute("DELETE FROM pc_premises")
-            conn.executemany(
-                "INSERT INTO pc_premises (code, name, chain, premise_type, state, district, address)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                rows,
-            )
-
-    def replace_pc_items(self, rows: Sequence[tuple[int, str, str, str, str]]) -> None:
-        with self.tx() as conn:
-            conn.execute("DELETE FROM pc_items")
-            conn.executemany(
-                "INSERT INTO pc_items (code, name, unit, item_group, category) VALUES (?, ?, ?, ?, ?)", rows
-            )
-
-    def premise_count(self) -> int:
-        row = self._one("SELECT COUNT(*) AS n FROM pc_premises")
-        return int(row["n"]) if row else 0
-
-    def states(self) -> list[str]:
-        return [
-            str(r["state"])
-            for r in self._rows("SELECT DISTINCT state FROM pc_premises WHERE state != '' ORDER BY state")
-        ]
-
-    def districts(self, state: str = "") -> list[tuple[str, str]]:
-        sql = "SELECT DISTINCT state, district FROM pc_premises WHERE district != ''"
-        params: list[object] = []
-        if state:
-            sql += " AND state = ?"
-            params.append(state)
-        return [(str(r["state"]), str(r["district"])) for r in self._rows(sql + " ORDER BY state, district", params)]
-
-    def premises_in_areas(self, premise_types: Sequence[str]) -> set[int]:
-        """Premise codes of the wanted types inside any chosen area."""
-
-        marks = ",".join("?" for _ in premise_types) or "''"
-        rows = self._rows(
-            "SELECT DISTINCT p.code FROM pc_premises p JOIN areas a ON a.state = p.state"  # noqa: S608 - placeholders only
-            f" AND (a.district = '' OR a.district = p.district) WHERE p.premise_type IN ({marks})",
-            list(premise_types),
-        )
-        return {int(r["code"]) for r in rows}
-
-    def add_pc_prices(self, rows: Sequence[tuple[int, int, str, float]]) -> None:
-        with self.tx() as conn:
-            conn.executemany(
-                "INSERT INTO pc_prices (item_code, premise_code, day, price) VALUES (?, ?, ?, ?)"
-                " ON CONFLICT(item_code, premise_code, day) DO UPDATE SET price = excluded.price",
-                rows,
-            )
-
-    def pc_price_count(self) -> int:
-        row = self._one("SELECT COUNT(*) AS n FROM pc_prices")
-        return int(row["n"]) if row else 0
-
-    def search_pc_items(self, query: str, limit: int = 50) -> list[tuple[int, str, str, str]]:
-        like = f"%{query.strip()}%"
-        return [
-            (int(r["code"]), str(r["name"]), str(r["unit"]), str(r["category"]))
-            for r in self._rows(
-                "SELECT code, name, unit, category FROM pc_items WHERE name LIKE ? OR category LIKE ?"
-                " ORDER BY name LIMIT ?",
-                (like, like, limit),
-            )
-        ]
-
-    def pc_item_name(self, code: int) -> str:
-        row = self._one("SELECT name, unit FROM pc_items WHERE code = ?", (code,))
-        return f"{row['name']} ({row['unit']})" if row else str(code)
-
-    def item_pc_links(self, item_id: int) -> list[int]:
-        return [
-            int(r["pc_item"]) for r in self._rows("SELECT pc_item FROM item_pc_links WHERE item_id = ?", (item_id,))
-        ]
-
-    def set_item_pc_link(self, item_id: int, pc_item: int | None) -> None:
-        with self.tx() as conn:
-            conn.execute("DELETE FROM item_pc_links WHERE item_id = ?", (item_id,))
-            if pc_item is not None:
-                conn.execute("INSERT INTO item_pc_links (item_id, pc_item) VALUES (?, ?)", (item_id, pc_item))
-
-    def latest_pc_prices(self, item_codes: Sequence[int], premise_types: Sequence[str]) -> list[PcPrice]:
-        """The newest price of each linked item at each premise in the chosen areas."""
-
-        if not item_codes:
-            return []
-        codes = ",".join("?" for _ in item_codes)
-        types = ",".join("?" for _ in premise_types) or "''"
-        rows = self._rows(
-            "SELECT pp.item_code, i.name AS item_name, i.unit, pp.premise_code, p.name AS premise, p.chain,"  # noqa: S608 - placeholders only
-            " p.district, p.state, pp.day, pp.price FROM pc_prices pp"
-            " JOIN (SELECT item_code, premise_code, MAX(day) AS day FROM pc_prices"
-            f" WHERE item_code IN ({codes}) GROUP BY item_code, premise_code) last"
-            " ON last.item_code = pp.item_code AND last.premise_code = pp.premise_code AND last.day = pp.day"
-            " JOIN pc_premises p ON p.code = pp.premise_code"
-            " JOIN pc_items i ON i.code = pp.item_code"
-            " JOIN areas a ON a.state = p.state AND (a.district = '' OR a.district = p.district)"
-            f" WHERE p.premise_type IN ({types})",
-            [*item_codes, *premise_types],
-        )
-        return [
-            PcPrice(
-                item_code=int(r["item_code"]),
-                item_name=str(r["item_name"]),
-                unit=str(r["unit"]),
-                premise_code=int(r["premise_code"]),
-                premise=str(r["premise"]),
-                chain=str(r["chain"]),
-                district=str(r["district"]),
-                state=str(r["state"]),
-                day=str(r["day"]),
-                price=float(r["price"]),
-            )
-            for r in rows
-        ]
 
     # -- runs ------------------------------------------------------------------------------------------------
     def start_run(self, kind: str) -> int:

@@ -438,7 +438,7 @@ function renderCell(value, column) {
       : h("span", {}, c.text);
   return h(
     "td",
-    { class: cellClass(column, c), "data-label": column.label },
+    { class: cellClass(column, c), "data-label": column.label, "data-group": column.group || null },
     c.flag && h("span", { class: "cell-flag" }, c.flag),
     text,
     c.chip && h("div", { class: "cell-chip" }, c.chip),
@@ -465,6 +465,8 @@ function layoutSticky(tableEl) {
 }
 
 const tableQueries = {}; // table key -> what was typed in its search box (kept across refreshes, not page loads)
+const tableFilters = {}; // table key -> { rows: chosen row group, columns: chosen column group }
+const tableSorts = {}; // table key -> { index: column index, dir: 1 | -1 }
 
 function rowMatches(row, words) {
   const text = (row.dataset.search || row.textContent || "").toLowerCase();
@@ -472,27 +474,91 @@ function rowMatches(row, words) {
 }
 
 function applyTableSearch(block) {
+  // Search words, the row dropdown and the column dropdown together decide what is visible.
   const input = block.querySelector(".table-search input");
   const tableEl = block.querySelector("table");
-  if (!input || !tableEl) return;
-  const query = input.value.trim();
+  if (!tableEl) return;
+  const filters = tableFilters[block.dataset.key] || {};
+  const query = input ? input.value.trim() : "";
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const rows = [...tableEl.tBodies[0].rows];
   let shown = 0;
   for (const row of rows) {
-    const match = words.length === 0 || rowMatches(row, words);
+    const match = (words.length === 0 || rowMatches(row, words)) && (!filters.rows || row.dataset.group === filters.rows);
     row.hidden = !match;
     if (match) shown += 1;
   }
-  block.querySelector(".table-search-count").textContent = words.length ? `${shown} of ${rows.length}` : `${rows.length}`;
-  block.querySelector(".table-search-clear").hidden = !query;
+  if (filters.columns !== undefined) {
+    for (const row of tableEl.rows) {
+      for (const cellEl of row.cells) {
+        const group = cellEl.dataset.group;
+        cellEl.hidden = Boolean(filters.columns && group && group !== filters.columns);
+      }
+    }
+  }
+  const narrowed = words.length > 0 || Boolean(filters.rows);
+  const count = block.querySelector(".table-search-count");
+  if (count) count.textContent = narrowed ? `${shown} of ${rows.length}` : `${rows.length}`;
+  const clear = block.querySelector(".table-search-clear");
+  if (clear) clear.hidden = !query;
   const none = block.querySelector(".table-search-none");
-  none.hidden = !(words.length && shown === 0);
-  const label = none.querySelector(".table-search-none-text");
-  if (label) label.textContent = `Nothing here matches "${query}".`;
-  const shops = none.querySelector("button");
-  if (shops) shops.lastChild.textContent = `Search for "${query}"`;
+  if (none) {
+    none.hidden = !(narrowed && shown === 0);
+    const label = none.querySelector(".table-search-none-text");
+    if (label) label.textContent = query ? `Nothing here matches "${query}".` : "Nothing here for this selection.";
+    const shops = none.querySelector("button");
+    if (shops) shops.hidden = !query;
+    if (shops && query) shops.lastChild.textContent = `Search for "${query}"`;
+  }
   if (tableEl.classList.contains("has-sticky")) layoutSticky(tableEl);
+}
+
+function sortValue(td) {
+  // A cell's main text (not its second line): a number when it holds one, else lower-case text; empty cells sort last.
+  const text = ((td.querySelector("span:not(.cell-flag)") || td).textContent || "").trim();
+  if (!text || text === "-" || /^(n\/a|no price)/i.test(text)) return null;
+  const money = text.replace(/,/g, "").match(/^[≈~\s]*(?:RM|S\$|\$)?\s*(-?\d+(?:\.\d+)?)$/i);
+  return money ? parseFloat(money[1]) : text.toLowerCase();
+}
+
+function applyTableSort(block, key) {
+  const tableEl = block.querySelector("table");
+  const sort = tableSorts[key];
+  if (!tableEl) return;
+  [...tableEl.tHead.rows[0].cells].forEach((th, index) => {
+    th.classList.toggle("sorted", Boolean(sort) && sort.index === index);
+    if (th.classList.contains("sortable")) th.setAttribute("aria-sort", sort && sort.index === index ? (sort.dir > 0 ? "ascending" : "descending") : "none");
+    const arrow = th.querySelector(".sort-arrow");
+    if (arrow) arrow.textContent = sort && sort.index === index ? (sort.dir > 0 ? "▲" : "▼") : "";
+  });
+  if (!sort) return;
+  const body = tableEl.tBodies[0];
+  const keyed = [...body.rows].map((row, order) => ({ row, order, value: row.cells[sort.index] ? sortValue(row.cells[sort.index]) : null }));
+  keyed.sort((a, b) => {
+    if (a.value === null || b.value === null) return a.value === b.value ? a.order - b.order : a.value === null ? 1 : -1;
+    const cmp = typeof a.value === "number" && typeof b.value === "number" ? a.value - b.value : String(a.value).localeCompare(String(b.value), undefined, { numeric: true });
+    return cmp ? cmp * sort.dir : a.order - b.order;
+  });
+  body.append(...keyed.map((entry) => entry.row));
+}
+
+function renderTableFilters(table, key) {
+  // The dropdowns of a spreadsheet-like table: a store picker for the columns and/or one for the rows.
+  const picker = (label, values, kind) => {
+    const select = h("select", { class: "input table-filter-select", "aria-label": label }, h("option", { value: "" }, `All ${label.toLowerCase()}s`), values.map((v) => h("option", { value: v }, v)));
+    select.value = (tableFilters[key] || {})[kind] || "";
+    if (select.value !== ((tableFilters[key] || {})[kind] || "")) select.value = "";
+    select.addEventListener("change", () => {
+      tableFilters[key] = { ...(tableFilters[key] || {}), [kind]: select.value };
+      applyTableSearch(select.closest(".table-block"));
+    });
+    return h("label", { class: "table-filter" }, h("span", {}, label), select);
+  };
+  const unique = (items) => [...new Set(items.filter(Boolean))];
+  const bars = [];
+  if (table.column_filter) bars.push(picker(table.column_filter, unique((table.columns || []).map((c) => c.group)), "columns"));
+  if (table.row_filter) bars.push(picker(table.row_filter, unique((table.rows || []).map((r) => r.group)), "rows"));
+  return bars.length ? h("div", { class: "table-filters" }, bars) : null;
 }
 
 function renderTableSearch(table, key) {
@@ -546,35 +612,58 @@ function renderTable(table, key) {
   if (rows.length === 0) {
     return h("div", { class: "table-block" }, table.title && h("div", { class: "table-title" }, table.title), h("div", { class: "empty" }, table.empty || "Nothing here yet"));
   }
-  const headClass = (c) => [`align-${c.align || "left"}`, c.sticky && "sticky", c.fill && `col-${c.fill}`].filter(Boolean).join(" ");
+  const searchKey = key || table.title || "table";
+  const headClass = (c) => [`align-${c.align || "left"}`, c.sticky && "sticky", c.fill && `col-${c.fill}`, table.sortable && "sortable"].filter(Boolean).join(" ");
+  const heading = (c, index) => {
+    const th = h("th", { class: headClass(c), scope: "col", "data-group": c.group || null }, c.label, table.sortable && h("span", { class: "sort-arrow", "aria-hidden": "true" }));
+    if (table.sortable) {
+      th.tabIndex = 0;
+      th.title = "Click to sort";
+      const sortBy = () => {
+        const current = tableSorts[searchKey];
+        tableSorts[searchKey] = current && current.index === index ? (current.dir > 0 ? { index, dir: -1 } : undefined) : { index, dir: 1 };
+        applyTableSort(th.closest(".table-block"), searchKey);
+        applyTableSearch(th.closest(".table-block"));
+      };
+      th.addEventListener("click", sortBy);
+      th.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          sortBy();
+        }
+      });
+    }
+    return th;
+  };
   const tableEl = h(
     "table",
     { class: `table${columns.some((c) => c.sticky) ? " has-sticky" : ""}` },
-    h("thead", {}, h("tr", {}, columns.map((c) => h("th", { class: headClass(c), scope: "col" }, c.label)), hasActions && h("th", { class: "align-right" }, h("span", { class: "sr-only" }, "Actions")))),
+    h("thead", {}, h("tr", {}, columns.map(heading), hasActions && h("th", { class: "align-right" }, h("span", { class: "sr-only" }, "Actions")))),
     h(
       "tbody",
       {},
       rows.map((r) =>
         h(
           "tr",
-          { class: r.tone ? `tone-${r.tone}` : null, "data-search": r.search || null },
+          { class: r.tone ? `tone-${r.tone}` : null, "data-search": r.search || null, "data-group": r.group || null },
           columns.map((c) => renderCell((r.cells || {})[c.key], c)),
           hasActions && h("td", { class: "row-actions align-right" }, (r.actions || []).map((a) => renderAction({ ...a, compact: true }))),
         ),
       ),
     ),
   );
-  const searchKey = key || table.title || "table";
   const block = h(
     "div",
-    { class: "table-block" },
+    { class: "table-block", "data-key": searchKey },
     table.title && h("div", { class: "table-title" }, table.title),
+    renderTableFilters(table, searchKey),
     table.search && renderTableSearch(table, searchKey),
     h("div", { class: "table-wrap" }, tableEl),
     table.note && h("div", { class: "table-note" }, table.note),
   );
   requestAnimationFrame(() => {
-    if (table.search) applyTableSearch(block);
+    if (table.sortable) applyTableSort(block, searchKey);
+    if (table.search || table.column_filter || table.row_filter) applyTableSearch(block);
     else if (columns.some((c) => c.sticky)) layoutSticky(tableEl);
   });
   return block;
@@ -762,7 +851,40 @@ function renderCard(card) {
   );
 }
 
+let lastState = null;
+let activePage = "";
+try {
+  activePage = sessionStorage.getItem("panel-page") || "";
+} catch (_err) {
+  // Storage blocked: the first page opens on every load.
+}
+
+function renderTabs(pages) {
+  const tabs = h("nav", { class: "tabs", role: "tablist" });
+  for (const page of pages) {
+    const selected = page.id === activePage;
+    const tab = h("button", { class: `tab${selected ? " active" : ""}`, type: "button", role: "tab", "aria-selected": selected ? "true" : "false" }, mdi(page.icon, "btn-icon"), page.title);
+    tab.addEventListener("click", () => {
+      activePage = page.id;
+      try {
+        sessionStorage.setItem("panel-page", activePage);
+      } catch (_err) {
+        // not persisted
+      }
+      if (lastState) render(lastState);
+      window.scrollTo(0, 0);
+    });
+    tabs.append(tab);
+  }
+  return tabs;
+}
+
 function render(state) {
+  lastState = state;
+  // Optional pages: state.pages = [{id, title, icon}], each section names its page (default: the first one).
+  const pages = Array.isArray(state.pages) ? state.pages : [];
+  if (pages.length && !pages.some((p) => p.id === activePage)) activePage = pages[0].id;
+  const visible = (state.sections || []).filter((section) => pages.length === 0 || (section.page || pages[0].id) === activePage);
   document.title = state.title || "Panel";
   document.getElementById("title").textContent = state.title || "";
   document.getElementById("subtitle").textContent = state.subtitle || "";
@@ -772,7 +894,8 @@ function render(state) {
   const typing =
     active && active.matches && active.matches(".table-search input") ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd } : null;
   container.replaceChildren(
-    ...(state.sections || []).map((section) =>
+    ...(pages.length > 1 ? [renderTabs(pages)] : []),
+    ...visible.map((section) =>
       h("div", {}, section.title && h("h2", { class: "section-title" }, mdi(section.icon, "section-icon"), section.title), h("div", { class: "grid" }, (section.cards || []).map(renderCard))),
     ),
   );

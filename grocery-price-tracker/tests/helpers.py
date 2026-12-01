@@ -20,8 +20,6 @@ STORED: dict[str, object] = {
     "postcode_sg": "",
     "price_parse_days": 7,
     "validity_check_hour": 4,
-    "pricecatcher": True,
-    "pricecatcher_hour": 13,
     "history_days": 180,
     "db_location": "data",
     "notify_on_failure": True,

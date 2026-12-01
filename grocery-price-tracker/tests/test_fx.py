@@ -18,7 +18,7 @@ TODAY = dt.date(2026, 3, 2)
 
 
 def row(store: str, currency: str, price: float) -> compare.PriceRow:
-    return compare.PriceRow(f"v:{store}", store, "online", currency, price, None, None, "", "", True, "", True)
+    return compare.PriceRow(f"v:{store}", store, currency, price, None, None, "", "", True, "", True)
 
 
 class SourcesTest(unittest.TestCase):
