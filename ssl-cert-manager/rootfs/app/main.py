@@ -23,6 +23,7 @@ from typing import cast
 
 import acme as acme_mod
 import certs
+import cftoken
 import files as files_mod
 import ha_config
 import origin_ca as origin_mod
@@ -79,6 +80,7 @@ TUNNEL_PROBES = 3
 TUNNEL_PROBE_GAP_SECONDS = 10
 UPLOAD_ACCEPT = ".pem,.crt,.cer,.key,.txt"
 
+TOKEN_NAME_DEFAULT = "Home Assistant SSL Cert Manager"  # noqa: S105 - a label, not a secret
 SOURCE_LE = "letsencrypt"
 SOURCE_ORIGIN = "origin_ca"
 SOURCE_IMPORTED = "imported"
@@ -272,6 +274,7 @@ class App:
         self.sleep = sleep
         self.version = VERSION
         self.discovered: list[str] = []
+        self.token_name = TOKEN_NAME_DEFAULT  # what the next "Create API token" link will call the token
         self.lock = threading.RLock()
         self.options_lock = threading.Lock()
         self.pending: tuple[dict[str, object], Config] | None = None
@@ -876,6 +879,9 @@ class App:
 
     def panel_action(self, action_id: str, args: PanelArgs) -> str | None:  # noqa: PLR0911, PLR0912 - one branch per button
         kind, _, item = action_id.partition(":")  # jobs queue up; the panel shows the one running now
+        if kind == "token_name":
+            self.token_name = cftoken.sanitize_name(args.get("text"), TOKEN_NAME_DEFAULT)
+            return f"The token will be called “{self.token_name}”. Now choose Create API token."
         if kind == "letsencrypt":
             self._need_token()
             names = self._names(args, public=True)
@@ -1037,10 +1043,27 @@ class App:
             ],
         }
         if not token:
+            actions = cast("list[dict[str, object]]", card["actions"])
+            actions += [
+                action(
+                    "token_name",
+                    "Name the API token",
+                    prompt="Name for the Cloudflare API token",
+                    prompt_value=self.token_name,
+                    icon="mdi:pencil",
+                ),
+                external(
+                    "Create API token",
+                    cftoken.token_link(self.token_name, cftoken.CERTIFICATE_PERMISSIONS),
+                    button="Create API token",
+                    icon="mdi:key-variant",
+                ),
+            ]
             card["notice"] = notice(
-                "To request certificates, create a Cloudflare API token (My Profile → API Tokens) with Zone → Zone → Read, "
-                "Zone → DNS → Edit and Zone → SSL and Certificates → Edit for your domain, and paste it into "
-                "cloudflare_api_token in the Configuration tab. Imports work without it.",
+                f"Create API token opens Cloudflare with the name “{self.token_name}” and only Zone → Zone → Read, "
+                "Zone → DNS → Edit and Zone → SSL and Certificates → Edit ticked. There, set Zone Resources to "
+                "Include → Specific zone and pick your domain (never All zones or any account permission), create the "
+                "token and paste it into cloudflare_api_token in the Configuration tab. Imports work without it.",
                 "neutral",
             )
         elif config.acme_staging:

@@ -24,12 +24,16 @@ On top of that it can:
 
 You need this token for Let's Encrypt and Cloudflare Origin certificates. Imports don't need it.
 
-1. In the Cloudflare dashboard, open **My Profile → API Tokens → Create Token → Create Custom Token**.
-2. Add these permissions, for your domain only (**Zone Resources → Include → Specific zone**):
+The app asks for the least access that works: three permissions, on one zone, and nothing at account or organization level.
+
+1. In the panel's **Add a certificate** card, choose **Name the API token** (optional; default `Home Assistant SSL Cert Manager`), then **Create API token**. Cloudflare opens with the name and these permissions already set:
    - **Zone → Zone → Read**
    - **Zone → DNS → Edit** (Let's Encrypt places a TXT record while it checks)
    - **Zone → SSL and Certificates → Edit** (Cloudflare Origin certificates)
+2. On that page set **Zone Resources → Include → Specific zone** and pick your domain. Don't choose *All zones*, and don't add any account permission. Check that exactly the three permissions above are listed (Cloudflare drops a preset it doesn't recognise), then **Continue → Create Token**.
 3. Paste the token into `cloudflare_api_token` in the Configuration tab, or use a `!secret`.
+
+Doing it by hand works the same: **My Profile → API Tokens → Create Token → Create Custom Token** with those three permissions on a specific zone. Use one token per app and delete it in Cloudflare when you stop using the app.
 
 The token reaches certbot only through a private (0600) file, and only while a request runs. It never appears on the command line, in the log or in the panel.
 

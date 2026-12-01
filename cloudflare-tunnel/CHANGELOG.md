@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- **Guided Zero Trust token setup.** The Set up card has **Create a tunnel in Zero Trust** (opens the Tunnels page) and **Paste tunnel token**: the token is checked, saved as `tunnel_token` (never over a `!secret`) and masked in logs. A tunnel token only runs that one tunnel and has no API rights, so it is the least-access way to set up. Sign in with Cloudflare stays, but its token is issued by Cloudflare and can't be named or narrowed; the panel now says so.
+
 ## 0.4.1
 
 - **Cloudflare networks are trusted by default.** The `trusted_proxies` list the app adds to `configuration.yaml` now includes Cloudflare's published IPv4 and IPv6 ranges next to the app's own network. Ranges already trusted are not added twice; an inline list that lacks them is left alone and the panel shows the full snippet.

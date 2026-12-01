@@ -18,6 +18,7 @@ from pathlib import Path
 from types import FrameType
 
 import account as acc
+import cftoken
 import cloudflared as cf
 import geofilter
 import ha_proxy
@@ -55,6 +56,7 @@ from webui import (
     action,
     badge,
     external,
+    field,
     initial_options,
     notice,
     row,
@@ -797,6 +799,27 @@ class App:
         self.update_options(lambda raw: raw.__setitem__(option, list(codes)))
         return f"{'Allowed' if action_id == 'geoip_allowed' else 'Blocked'} countries: {', '.join(codes) or 'none'}"
 
+    def _set_tunnel_token(self, raw: object) -> str:
+        """Save a pasted Zero Trust tunnel token as ``tunnel_token`` (the connector then runs that tunnel)."""
+
+        try:
+            token = cftoken.parse_tunnel_token(raw)
+        except ValueError as err:
+            raise PanelError(str(err)) from err
+        redact.register(token)  # never in a log line, whatever ends up logging it
+
+        def mutate(options: dict[str, object]) -> None:
+            if str(options.get("tunnel_token") or "").startswith("!secret"):
+                raise PanelError("tunnel_token is a !secret reference: change the secret instead")
+            options["tunnel_token"] = token
+
+        if self.account.signed_in():
+            raise PanelError("Sign out of Cloudflare first (this app can run one tunnel at a time)")
+        self.update_options(mutate)
+        return (
+            "Saved the tunnel token. Set the public hostname's service in Zero Trust (see the steps), then it connects."
+        )
+
     def panel_action(self, action_id: str, args: PanelArgs) -> str | None:
         """Handle a panel button (slow work is queued for the loop thread)."""
 
@@ -806,6 +829,8 @@ class App:
             return "Restarting the connector..."
         if action_id == "hostname":
             return self._set_hostname(args.text("text", max_len=HOSTNAME_MAX_CHARS))
+        if action_id == "zt_token":
+            return self._set_tunnel_token(args.text("token", required=True))
         if action_id in ("geoip_allowed", "geoip_blocked"):
             return self._set_countries(action_id, args.text("text", max_len=GEOIP_LIST_MAX_CHARS))
         login_only = {"login", "retry", "overwrite_dns", "sign_out"}
@@ -839,6 +864,34 @@ class App:
             prompt_value=prefill,
             icon="mdi:web",
         )
+
+    def _zero_trust_actions(self) -> list[dict[str, object]]:
+        """The Zero Trust token route: open the Tunnels page, then paste the connector token."""
+
+        return [
+            external(
+                "Open Zero Trust tunnels",
+                cftoken.ZERO_TRUST_TUNNELS,
+                button="Create a tunnel in Zero Trust",
+                icon="mdi:cloud-lock",
+            ),
+            action(
+                "zt_token",
+                "Paste tunnel token",
+                form=[
+                    field(
+                        "token",
+                        "Tunnel token",
+                        required=True,
+                        placeholder="eyJhIjoi...",
+                        description="The long text after 'cloudflared service install' (the whole command also works).",
+                    )
+                ],
+                form_title="Zero Trust tunnel token",
+                submit="Save token",
+                icon="mdi:key-variant",
+            ),
+        ]
 
     def _sign_out_action(self) -> dict[str, object]:
         return action(
@@ -877,8 +930,17 @@ class App:
             else:
                 chip = badge("Not set up")
                 actions.append(action("login", "Sign in with Cloudflare", icon="mdi:login"))
+                actions += self._zero_trust_actions()
                 if login.state == acc.LOGIN_FAILED and login.error:
                     note = notice(login.error, "error")
+                else:
+                    note = notice(
+                        "Least access: a Zero Trust tunnel token only runs that one tunnel and has no API rights. "
+                        "Create a tunnel (Cloudflared connector), copy its token and paste it here, then set the public "
+                        "hostname's service to http://127.0.0.1:8123. Sign in with Cloudflare instead lets Cloudflare "
+                        "issue the app a token for your domain; you can't name or narrow that one.",
+                        "neutral",
+                    )
         elif self.dns_conflict:
             chip = badge("DNS record exists", "warn")
             note = notice(

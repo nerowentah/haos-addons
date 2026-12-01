@@ -1,7 +1,7 @@
 configuration:
   cloudflare_api_token:
     name: Cloudflare API token (optional)
-    description: Needed for Let's Encrypt and Cloudflare Origin certificates. Create it in Cloudflare (My Profile -> API Tokens -> Create Token -> Custom token) with Zone -> Zone -> Read, Zone -> DNS -> Edit and Zone -> SSL and Certificates -> Edit for your domain. A !secret works too. It is only given to certbot through a private file while a request runs, never on the command line or in the log. Imports work without it.
+    description: Needed for Let's Encrypt and Cloudflare Origin certificates. Use the panel's Create API token button: it opens Cloudflare with a name and only Zone -> Zone -> Read, Zone -> DNS -> Edit and Zone -> SSL and Certificates -> Edit set. Limit the token to one specific zone; no account-wide access. A !secret works too. It is only given to certbot through a private file while a request runs, never on the command line or in the log. Imports work without it.
   acme_email:
     name: E-mail for Let's Encrypt
     description: Let's Encrypt writes to this address about problems with your certificates. Optional.

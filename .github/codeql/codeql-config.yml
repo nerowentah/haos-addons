@@ -17,3 +17,4 @@ paths-ignore:
   - "**/rootfs/app/maintenance.py"
   - "**/rootfs/app/unpaid.py"
   - "**/rootfs/app/reach.py"
+  - "**/rootfs/app/cftoken.py"
