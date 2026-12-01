@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- **A country edit can no longer leave the panel saying the tunnel token was rejected.** cloudflared's "invalid tunnel secret" line is only treated as a rejected token while the connector has not connected yet; after a connection registers, it is a passing server message and the flag clears.
+- Panel edits never write an empty `tunnel_token` back: if the Supervisor answers without the token this run uses, the one in use is kept and a warning is logged.
+
 ## 0.5.0
 
 - **Guided Zero Trust token setup.** The Set up card has **Create a tunnel in Zero Trust** (opens the Tunnels page) and **Paste tunnel token**: the token is checked, saved as `tunnel_token` (never over a `!secret`) and masked in logs. A tunnel token only runs that one tunnel and has no API rights, so it is the least-access way to set up. Sign in with Cloudflare stays, but its token is issued by Cloudflare and can't be named or narrowed; the panel now says so.

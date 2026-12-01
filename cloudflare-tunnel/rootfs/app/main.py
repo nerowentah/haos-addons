@@ -331,6 +331,12 @@ class App:
                 # Never fall back to the start-up copy: it holds resolved !secret values.
                 raise PanelError("Home Assistant is not reachable; try again") from err
             raw = copy.deepcopy(base)
+            running = self.raw_options.get("tunnel_token")
+            if running and not raw.get("tunnel_token"):
+                # The Supervisor answered without the token this run is using: never write that back,
+                # or an unrelated edit (a country list) would blank the token.
+                _LOGGER.warning("The Supervisor returned no tunnel_token; keeping the one in use")
+                raw["tunnel_token"] = running
             mutate(raw)
             try:
                 config = load_config(self.secrets.resolve_options(raw))
@@ -797,6 +803,8 @@ class App:
         except ConfigError as err:
             raise PanelError(str(err)) from err
         self.update_options(lambda raw: raw.__setitem__(option, list(codes)))
+        if self.config.mode != MODE_LOGIN:
+            _LOGGER.info("Country list saved; the tunnel token and the connector are untouched")
         return f"{'Allowed' if action_id == 'geoip_allowed' else 'Blocked'} countries: {', '.join(codes) or 'none'}"
 
     def _set_tunnel_token(self, raw: object) -> str:

@@ -236,6 +236,7 @@ The **Settings** card shows the setup type, log level and run parameters, with a
 
 ## Troubleshooting
 
+- **"Cloudflare rejected the tunnel token" right after changing a setting:** editing the country lists does not touch the token or restart the connector. If the message stays while the log shows `Registered tunnel connection`, update to 0.5.1; otherwise copy the log lines around the edit into a bug report.
 - **"Cloudflare rejected the tunnel token":** the token is wrong or was rotated. Copy the token from Zero Trust (**Networks → Tunnels → your tunnel → …**) again and save it in the Configuration tab.
 - **"Cloudflare rejected the tunnel credentials"** (sign-in setup): the tunnel was deleted in the dashboard. **Sign out** and sign in again.
 - **The sign-in link expired:** it is valid for about 10 minutes; click **Sign in with Cloudflare** again.
