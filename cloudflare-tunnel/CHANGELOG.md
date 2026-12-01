@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- **Faster country filter.** Connections to Home Assistant are now pooled and shared by all visitors instead of being owned by one visitor connection, so a new visitor connection no longer pays a fresh connect and TLS handshake to Home Assistant. Idle connections are kept for 60 seconds (was 30), up to 16 are kept ready, and a connection Home Assistant closed meanwhile is replaced transparently. Changing the origin drops the pooled connections.
+
 ## 0.5.2
 
 - **The country filter no longer slows Home Assistant down.** It used to open a new connection to Home Assistant (with a full TLS handshake) for every single request, which made the mobile app and the web UI feel sluggish. It now keeps connections alive and reuses one upstream connection per visitor connection, while still checking every request's own country. Bodies, chunked responses, `HEAD`/`304`, `Expect: 100-continue` and WebSockets are passed through as before; a request with conflicting `Content-Length`/`Transfer-Encoding` is refused with 400.
