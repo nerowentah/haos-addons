@@ -71,7 +71,8 @@ class EnsureTest(unittest.TestCase):
     def test_already_trusted_is_left_alone(self) -> None:
         for text in (
             "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    "),
-            "http:\n  use_x_forwarded_for: yes\n  trusted_proxies:\n" + items("  ").replace(NET, "172.30.32.0/23"),  # wider net
+            "http:\n  use_x_forwarded_for: yes\n  trusted_proxies:\n"
+            + items("  ").replace(NET, "172.30.32.0/23"),  # wider net
             "http:\n  use_x_forwarded_for: true\n  trusted_proxies: [" + ", ".join(ALL) + "]\n",
         ):
             self.assertEqual(self.check(text), (None, ha_proxy.STATUS_PRESENT), text)
@@ -90,7 +91,9 @@ class EnsureTest(unittest.TestCase):
     def test_a_nested_http_key_is_not_the_top_level_block(self) -> None:
         new, status = self.check("sensor:\n  - platform: rest\n    http:\n      timeout: 5\n")
         self.assertEqual(status, ha_proxy.STATUS_ADDED)
-        self.assertTrue((new or "").endswith("http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    ")))
+        self.assertTrue(
+            (new or "").endswith("http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    "))
+        )
 
     def test_network_for_the_app_address(self) -> None:
         self.assertEqual(ha_proxy.network_for("172.30.33.7"), "172.30.33.0/24")
