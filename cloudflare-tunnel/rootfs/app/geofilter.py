@@ -16,9 +16,12 @@ A refused request gets ``403``. The app's own public-URL check is answered with
 ``401`` instead (nothing is proxied), because Home Assistant's host may be in a
 country that is not allowed and the check must not call that a broken tunnel.
 
-Every request gets its own upstream connection (``Connection: close``), so
-each one is judged by its own header. WebSocket upgrades are passed through
-and then piped byte for byte.
+Connections are kept alive, because opening a new (TLS) connection to Home
+Assistant for every request made pages slow: the filter keeps one upstream
+connection per visitor connection and reuses it. Every request is still judged
+by its own header. Messages are framed (``Content-Length`` / chunked) so one
+connection can carry many of them. WebSocket upgrades are passed through and
+then piped byte for byte.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import contextlib
 import logging
 import ssl
 import threading
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,11 +47,14 @@ PORT = 36501
 URL = f"http://{HOST}:{PORT}"
 MAX_HEAD_BYTES = 64 * 1024
 HEAD_TIMEOUT_SECONDS = 30
+IDLE_TIMEOUT_SECONDS = 120  # a kept-alive visitor connection may wait this long for its next request
+UPSTREAM_IDLE_SECONDS = 30  # an upstream connection idle for longer is replaced (Home Assistant closes idle ones)
 CONNECT_TIMEOUT_SECONDS = 10
 CHUNK_BYTES = 64 * 1024
 START_TIMEOUT_SECONDS = 5
 COUNTRY_HEADER = b"cf-ipcountry"
-_HOP_HEADERS = (b"connection", b"proxy-connection", b"keep-alive")
+_HOP_HEADERS = (b"connection", b"proxy-connection", b"keep-alive", b"expect")
+_NO_BODY_STATUS = frozenset({204, 304})
 
 
 def allowed(country: str | None, allow: frozenset[str], block: frozenset[str]) -> bool:
@@ -69,6 +76,44 @@ class Request:
     country: str
     agent: str
     upgrade: bool
+    method: bytes = b"GET"
+    content_length: int | None = None
+    chunked: bool = False
+    close: bool = False
+    expect: bool = False
+    bad: bool = False  # unusable framing (a request-smuggling shape): refused with 400
+
+
+@dataclass(frozen=True, slots=True)
+class Framing:
+    """How a message body is delimited, read from its headers."""
+
+    content_length: int | None = None
+    chunked: bool = False
+    close: bool = False
+    bad: bool = False
+
+
+def framing(headers: Iterable[tuple[bytes, bytes]]) -> Framing:
+    """Body framing and connection intent from header lines (a message with conflicting framing is ``bad``)."""
+
+    length: int | None = None
+    chunked = close = bad = False
+    for name, value in headers:
+        key = name.lower()
+        if key == b"content-length":
+            if not value.isdigit() or (length is not None and length != int(value)):
+                bad = True
+            else:
+                length = int(value)
+        elif key == b"transfer-encoding":
+            if value.lower() == b"chunked":
+                chunked = True
+            else:
+                bad = True
+        elif key == b"connection" and b"close" in value.lower():
+            close = True
+    return Framing(length, chunked, close, bad or (chunked and length is not None))
 
 
 def parse_head(head: bytes) -> Request | None:
@@ -87,7 +132,7 @@ def parse_head(head: bytes) -> Request | None:
             return None
         headers.append((name, value.strip()))
     country = agent = ""
-    upgrade = False
+    upgrade = expect = False
     for name, value in headers:
         key = name.lower()
         if key == COUNTRY_HEADER and not country:
@@ -96,15 +141,34 @@ def parse_head(head: bytes) -> Request | None:
             agent = value.decode("latin-1")
         elif key == b"upgrade":
             upgrade = True
+        elif key == b"expect" and value.lower() == b"100-continue":
+            expect = True
     path = parts[1].decode("latin-1").split("?", 1)[0]
-    return Request(lines[0], tuple(headers), path, country, agent, upgrade)
+    body = framing(headers)
+    return Request(
+        lines[0],
+        tuple(headers),
+        path,
+        country,
+        agent,
+        upgrade,
+        parts[0],
+        body.content_length,
+        body.chunked,
+        body.close or parts[2] == b"HTTP/1.0",
+        expect,
+        body.bad,
+    )
 
 
 def forward_head(request: Request) -> bytes:
-    """The head for the upstream: one request per connection, or the upgrade kept as it is."""
+    """The head for the upstream: connection headers dropped, ``Upgrade`` or ``close`` kept when the visitor asked."""
 
     kept = [name + b": " + value for name, value in request.headers if name.lower() not in _HOP_HEADERS]
-    kept.append(b"Connection: Upgrade" if request.upgrade else b"Connection: close")
+    if request.upgrade:
+        kept.append(b"Connection: Upgrade")
+    elif request.close:
+        kept.append(b"Connection: close")
     return b"\r\n".join([request.line, *kept]) + b"\r\n\r\n"
 
 
@@ -160,6 +224,76 @@ async def _pipe(source: asyncio.StreamReader, sink: asyncio.StreamWriter, *, hal
             with contextlib.suppress(OSError, RuntimeError):
                 if sink.can_write_eof():
                     sink.write_eof()
+
+
+async def _relay_exact(source: asyncio.StreamReader, sink: asyncio.StreamWriter, count: int) -> None:
+    while count > 0:
+        data = await source.read(min(count, CHUNK_BYTES))
+        if not data:
+            raise asyncio.IncompleteReadError(b"", count)
+        sink.write(data)
+        await sink.drain()
+        count -= len(data)
+
+
+async def _relay_chunked(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+    """Copy a chunked body (and its trailers) as it is, up to and including the last chunk."""
+
+    while True:
+        line = await source.readuntil(b"\r\n")
+        sink.write(line)
+        try:
+            size = int(line.split(b";", 1)[0].strip(), 16)
+        except ValueError as err:
+            raise OSError("bad chunk size") from err
+        if size == 0:
+            while (trailer := await source.readuntil(b"\r\n")) != b"\r\n":
+                sink.write(trailer)
+            sink.write(b"\r\n")
+            await sink.drain()
+            return
+        await _relay_exact(source, sink, size + 2)
+
+
+async def _read_final_head(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> tuple[bytes, list[bytes], int]:
+    """The upstream's final response head ``(raw head, its lines, status)``; interim 1xx heads are passed on."""
+
+    while True:
+        head = await source.readuntil(b"\r\n\r\n")
+        lines = head[:-4].split(b"\r\n")
+        parts = lines[0].split(b" ", 2)
+        if len(parts) < 2 or not parts[1].isdigit():  # noqa: PLR2004 - version, status, reason
+            raise OSError("the upstream did not answer with HTTP")
+        status = int(parts[1])
+        if status >= 200 or status == 101:  # noqa: PLR2004 - anything but a 1xx interim (100 Continue...)
+            return head, lines, status
+        sink.write(head)
+        await sink.drain()
+
+
+class _Retry(Exception):
+    """A reused upstream connection turned out to be closed before it answered."""
+
+
+@dataclass(slots=True)
+class _Link:
+    """One upstream connection, reused for the visitor connection's next requests."""
+
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+    used: float
+
+    def usable(self) -> bool:
+        return (
+            not self.reader.at_eof()
+            and not self.writer.is_closing()
+            and time.monotonic() - self.used < UPSTREAM_IDLE_SECONDS
+        )
+
+    async def close(self) -> None:
+        self.writer.close()
+        with contextlib.suppress(OSError):
+            await self.writer.wait_closed()
 
 
 class GeoFilter:
@@ -287,52 +421,139 @@ class GeoFilter:
                 await writer.wait_closed()
 
     async def _serve_one(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_SECONDS)
-        request = parse_head(head[:-4])
-        if request is None:
-            writer.write(_reply("400 Bad Request", "Bad request"))
-            await writer.drain()
-            return
-        allow, block = self._rules
-        if not allowed(request.country, allow, block):
-            with self._lock:
-                self._blocked += 1
-                self._last_country = request.country or "?"
-            if request.agent == reach.USER_AGENT and request.path == "/api/":
-                writer.write(_reply("401 Unauthorized", "Country filter active"))
-            else:
-                writer.write(_reply("403 Forbidden", "Access from your country is not allowed"))
-            await writer.drain()
-            return
+        link: _Link | None = None
+        timeout = HEAD_TIMEOUT_SECONDS
+        try:
+            while True:
+                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
+                timeout = IDLE_TIMEOUT_SECONDS
+                request = parse_head(head[:-4])
+                if request is None or request.bad:
+                    writer.write(_reply("400 Bad Request", "Bad request"))
+                    await writer.drain()
+                    return
+                allow, block = self._rules
+                if not allowed(request.country, allow, block):
+                    with self._lock:
+                        self._blocked += 1
+                        self._last_country = request.country or "?"
+                    if request.agent == reach.USER_AGENT and request.path == "/api/":
+                        writer.write(_reply("401 Unauthorized", "Country filter active"))
+                    else:
+                        writer.write(_reply("403 Forbidden", "Access from your country is not allowed"))
+                    await writer.drain()
+                    return
+                keep, link = await self._proxy(request, reader, writer, link)
+                if not keep:
+                    return
+        finally:
+            if link is not None:
+                await link.close()
+
+    async def _connect(self, upstream: Upstream) -> _Link:
+        up_reader, up_writer = await asyncio.wait_for(
+            asyncio.open_connection(
+                upstream.host,
+                upstream.port,
+                ssl=upstream.tls,
+                server_hostname=(upstream.server_name or upstream.host) if upstream.tls else None,
+                limit=MAX_HEAD_BYTES,
+            ),
+            CONNECT_TIMEOUT_SECONDS,
+        )
+        return _Link(up_reader, up_writer, time.monotonic())
+
+    async def _proxy(
+        self,
+        request: Request,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        link: _Link | None,
+    ) -> tuple[bool, _Link | None]:
+        """Pass one allowed request on; ``(keep the visitor connection, the upstream connection to reuse)``."""
+
         upstream = self._upstream
         if upstream is None:
             writer.write(_reply("502 Bad Gateway", "Home Assistant is not reachable"))
             await writer.drain()
-            return
+            return False, link
+        if request.expect:
+            writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            await writer.drain()
+        has_body = request.chunked or bool(request.content_length)
+        reused = link is not None and link.usable()
+        if link is not None and not reused:
+            await link.close()
+            link = None
+        for attempt in (0, 1):
+            if link is None:
+                try:
+                    link = await self._connect(upstream)
+                except (OSError, TimeoutError) as err:
+                    _LOGGER.debug("Country filter: upstream %s:%d failed: %s", upstream.host, upstream.port, err)
+                    writer.write(_reply("502 Bad Gateway", "Home Assistant is not reachable"))
+                    await writer.drain()
+                    return False, None
+            try:
+                keep = await self._relay(
+                    request, reader, writer, link, retryable=reused and not has_body and not attempt
+                )
+            except _Retry:
+                await link.close()
+                link = None
+                reused = False
+                continue
+            link.used = time.monotonic()
+            return keep, link if keep else None
+        return False, None  # unreachable: the second attempt is never retryable
+
+    async def _relay(
+        self,
+        request: Request,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        link: _Link,
+        *,
+        retryable: bool,
+    ) -> bool:
+        """One request and its response over ``link``; True when both connections can carry another."""
+
         try:
-            up_reader, up_writer = await asyncio.wait_for(
-                asyncio.open_connection(
-                    upstream.host,
-                    upstream.port,
-                    ssl=upstream.tls,
-                    server_hostname=(upstream.server_name or upstream.host) if upstream.tls else None,
-                ),
-                CONNECT_TIMEOUT_SECONDS,
-            )
-        except (OSError, TimeoutError) as err:
-            _LOGGER.debug("Country filter: upstream %s:%d failed: %s", upstream.host, upstream.port, err)
+            link.writer.write(forward_head(request))
+            await link.writer.drain()
+            if request.chunked:
+                await _relay_chunked(reader, link.writer)
+            elif request.content_length:
+                await _relay_exact(reader, link.writer, request.content_length)
+            head, lines, status = await _read_final_head(link.reader, writer)
+        except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as err:
+            if retryable:
+                raise _Retry from err
+            _LOGGER.debug("Country filter: upstream failed: %s", err)
             writer.write(_reply("502 Bad Gateway", "Home Assistant is not reachable"))
             await writer.drain()
-            return
-        try:
-            up_writer.write(forward_head(request))
-            await up_writer.drain()
-            to_upstream = asyncio.create_task(_pipe(reader, up_writer, half_close=True))
+            return False
+
+        writer.write(head)
+        await writer.drain()
+        if status == 101:  # noqa: PLR2004 - switching protocols: pipe both ways until either side ends
+            to_upstream = asyncio.create_task(_pipe(reader, link.writer, half_close=True))
             try:
-                await _pipe(up_reader, writer, half_close=False)  # the response ends the exchange
+                await _pipe(link.reader, writer, half_close=False)
             finally:
                 to_upstream.cancel()
-        finally:
-            up_writer.close()
-            with contextlib.suppress(OSError):
-                await up_writer.wait_closed()
+            return False
+        pairs = [(name, value.strip()) for name, _, value in (raw.partition(b":") for raw in lines[1:])]
+        body = framing(pairs)
+        keep = not body.close and not request.close
+        if request.method == b"HEAD" or status in _NO_BODY_STATUS:
+            return keep
+        if body.chunked:
+            await _relay_chunked(link.reader, writer)
+        elif body.content_length is not None:
+            await _relay_exact(link.reader, writer, body.content_length)
+        else:  # delimited by the upstream closing
+            await _pipe(link.reader, writer, half_close=False)
+            return False
+        await writer.drain()
+        return keep
