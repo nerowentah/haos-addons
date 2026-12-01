@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- **Lower memory use.** cloudflared now starts with a soft Go memory limit (`GOMEMLIMIT=48MiB`, `GOGC=50`), so it collects garbage sooner and returns memory to the system. It is a soft limit: cloudflared is never stopped for exceeding it.
+
 ## 0.5.3
 
 - **Faster country filter.** Connections to Home Assistant are now pooled and shared by all visitors instead of being owned by one visitor connection, so a new visitor connection no longer pays a fresh connect and TLS handshake to Home Assistant. Idle connections are kept for 60 seconds (was 30), up to 16 are kept ready, and a connection Home Assistant closed meanwhile is replaced transparently. Changing the origin drops the pooled connections.

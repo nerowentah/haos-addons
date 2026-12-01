@@ -67,6 +67,18 @@ def crash(spawn: FakeSpawn) -> None:
     spawn.last.returncode = 1
 
 
+class MemoryLimitTest(unittest.TestCase):
+    """cloudflared starts with a soft Go memory limit unless the operator set one."""
+
+    def test_defaults_are_set(self) -> None:
+        spawn = FakeSpawn(FakeProcess(b""))
+        d = daemon(spawn, FakeClock())
+        d.start()
+        self.assertEqual(spawn.envs[0]["GOMEMLIMIT"], cf.GO_MEMORY_DEFAULTS["GOMEMLIMIT"])
+        self.assertEqual(spawn.envs[0]["GOGC"], cf.GO_MEMORY_DEFAULTS["GOGC"])
+        d.stop()
+
+
 class SecretTest(unittest.TestCase):
     """The tunnel token reaches cloudflared's environment and nothing else."""
 
