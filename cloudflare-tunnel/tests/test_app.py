@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 import account as acc
 import cloudflared as cf
 import config
+import geofilter
 import ha_proxy
 import main
 import reach
@@ -32,6 +33,13 @@ STORED: dict[str, object] = {
 }
 RESOLVED: dict[str, object] = {**STORED, "tunnel_token": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.secret-value"}
 TOKEN = str(RESOLVED["tunnel_token"])
+LOGIN: dict[str, object] = {
+    "tunnel_token": "",
+    "external_hostname": "home.example.com",
+    "notify_on_failure": True,
+    "run_parameters": [],
+    "log_level": "info",
+}
 
 
 class FakeSupervisor(supervisor.Supervisor):
@@ -206,6 +214,7 @@ class AppTest(unittest.TestCase):
             manager_status=self.dir / "ssl-cert-manager" / "status.json",
             status_file=self.dir / "cloudflare-tunnel" / "status.json",
             sleep=lambda _seconds: None,
+            country_filter=geofilter.GeoFilter(port=0),
         )
         self.app.secrets = secrets
 
@@ -710,6 +719,44 @@ class AppTest(unittest.TestCase):
         self._finish_verify()
         self.assertEqual(self.app.verify["state"], main.VERIFY_OK)
         self.assertEqual(self.account.calls, calls)
+
+    # -- Country filter ----------------------------------------------------------------------
+    def test_turning_the_country_filter_on_points_the_route_at_it_without_a_rollback(self) -> None:
+        self._set_up_tunnel()
+        filtered = {**LOGIN, "geoip_allowed_countries": ["my", "SG"]}
+        self.app.apply_config(copy.deepcopy(filtered), config.load_config(filtered))
+        self.app._tick()
+        self.assertEqual(self.account.calls[-1], ("ingress", "home.example.com", geofilter.URL, {}))
+        self.assertFalse(self.app._verify_rollback)  # never fall back to the unfiltered route
+        self.assertEqual(self.app.geofilter.rules[0], frozenset({"MY", "SG"}))
+        self.assertIn("Country filter", self._state_text())
+
+    def test_changing_the_lists_needs_no_route_change_or_restart(self) -> None:
+        self._set_up_tunnel()
+        first = {**LOGIN, "geoip_allowed_countries": ["MY"]}
+        self.app.apply_config(copy.deepcopy(first), config.load_config(first))
+        self.app._tick()
+        self._connected()
+        self._finish_verify()
+        calls, restarts = list(self.account.calls), self.daemon.status.restarts
+        second = {**first, "geoip_allowed_countries": ["MY", "SG"], "geoip_blocked_countries": ["cn"]}
+        self.app.apply_config(copy.deepcopy(second), config.load_config(second))
+        self.app._tick()
+        self.assertEqual(self.account.calls, calls)
+        self.assertEqual(self.daemon.status.restarts, restarts)
+        self.assertEqual(self.app.geofilter.rules, (frozenset({"MY", "SG"}), frozenset({"CN"})))
+
+    def test_the_panel_saves_a_country_list(self) -> None:
+        reply = self.app.panel_action("geoip_allowed", webui.PanelArgs({"text": "my, sg  MY"}))
+        self.assertEqual(self.sup.written[-1]["geoip_allowed_countries"], ["MY", "SG"])
+        self.assertIn("MY, SG", str(reply))
+        with self.assertRaises(webui.PanelError):
+            self.app.panel_action("geoip_blocked", webui.PanelArgs({"text": "Malaysia"}))
+
+    def test_token_mode_warns_that_the_route_is_yours_to_change(self) -> None:
+        filtered = {**RESOLVED, "geoip_allowed_countries": ["MY"]}
+        self.app.apply_config(copy.deepcopy(filtered), config.load_config(filtered))
+        self.assertIn(geofilter.URL, self._state_text())
 
     def test_token_mode_shows_where_to_set_the_ca_pool(self) -> None:
         bundle = self._manager()

@@ -15,6 +15,25 @@ import config
 class LoadConfigTest(unittest.TestCase):
     """Option validation."""
 
+    def test_country_lists(self) -> None:
+        cfg = config.load_config(
+            {"geoip_allowed_countries": ["my", " SG ", "MY", ""], "geoip_blocked_countries": ["cn"]}
+        )
+        self.assertEqual(cfg.geoip_allowed, ("MY", "SG"))
+        self.assertEqual(cfg.geoip_blocked, ("CN",))
+        self.assertTrue(cfg.geoip_active)
+        self.assertFalse(config.load_config({}).geoip_active)
+
+    def test_country_codes_are_validated(self) -> None:
+        for bad in (["MYS"], ["1A"], "MY"):
+            with self.subTest(bad=bad), self.assertRaises(config.ConfigError):
+                config.load_config({"geoip_allowed_countries": bad})
+
+    def test_country_lists_never_restart_the_connector(self) -> None:
+        self.assertEqual(
+            config.load_config({}).daemon_spec(), config.load_config({"geoip_allowed_countries": ["MY"]}).daemon_spec()
+        )
+
     def test_valid(self) -> None:
         cfg = config.load_config(
             {

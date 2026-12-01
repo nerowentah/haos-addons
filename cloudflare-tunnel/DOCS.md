@@ -107,6 +107,18 @@ When a change made by the app fails the check in `auto` mode:
 
 The **Connector** card shows the result: **Tunnel check passed**, **failed** or **Change rolled back**, with the reason. **Check now** runs the check without changing anything. The result is also written to `/ssl/cloudflare-tunnel/status.json`, where SSL Cert Manager shows it.
 
+## Country restriction
+
+Set `geoip_allowed_countries` (and optionally `geoip_blocked_countries`) to two-letter country codes, e.g. `[MY, SG]`, or use **Allowed countries** / **Blocked countries** in the **Country filter** card. Visitors from anywhere else get **HTTP 403** and never reach Home Assistant. Both lists empty (the default) turns the filter off.
+
+- **Where the country comes from:** Cloudflare adds a `CF-IPCountry` header to every request and replaces any value the visitor sends. The app checks it in a small proxy that listens on `127.0.0.1:36501` inside the container, so only the connector can reach it. No database, no extra token, no paid plan.
+- **Rules:** a blocked country is always refused. With an allowed list, every country not on it is refused, including unknown (`XX`) and Tor (`T1`) visitors. A country on both lists is refused.
+- **No restart needed:** list changes apply to the next request. Turning the filter on or off re-points the tunnel route to the proxy and runs the usual **tunnel check**, with rollback in `auto` mode.
+- **Public-URL check:** your Home Assistant host may be in a country that is not allowed, so the app's own check is answered "login required" (HTTP 401) by the filter instead of being counted as a broken tunnel.
+- **Your home network is unaffected:** the filter only sees traffic that comes through the tunnel. Visits to `http://homeassistant.local:8123` do not pass it.
+- **Zero Trust token:** the app cannot change the route Cloudflare holds. After you set the lists, open the tunnel's **Public Hostname** tab and change the service to `http://127.0.0.1:36501`. Without that step nothing is filtered.
+- **Limits:** this is a country check on the connection's public address, so a VPN in an allowed country passes. Keep Home Assistant's own login (and two-factor sign-in) on. For blocking before traffic reaches your network at all, add a Cloudflare WAF rule on `ip.geoip.country` yourself.
+
 ## Use a Zero Trust token instead
 
 1. Open [Cloudflare Zero Trust](https://one.dash.cloudflare.com/) with the Cloudflare account that holds your domain.
@@ -129,6 +141,8 @@ external_hostname: ""
 notify_on_failure: true
 run_parameters: []
 origin_tls: auto
+geoip_allowed_countries: []
+geoip_blocked_countries: []
 log_level: info
 ```
 
@@ -139,6 +153,8 @@ log_level: info
 | `notify_on_failure` | `true` | Notify when the tunnel has been down for about 30 seconds, and when it recovers. |
 | `run_parameters` | `[]` | Extra `cloudflared` flags, e.g. `--protocol=quic` or `--region=us`. Only connection flags are allowed (below); anything else is rejected. |
 | `origin_tls` | `auto` | How Home Assistant's certificate is checked: `auto`, `verify` or `skip` (see **Checking Home Assistant's certificate**). |
+| `geoip_allowed_countries` | `[]` | Two-letter country codes that may connect through the tunnel; empty allows every country (see **Country restriction**). |
+| `geoip_blocked_countries` | `[]` | Country codes that are always refused. |
 | `log_level` | `info` | How much is logged: `trace`, `debug`, `info`, `notice`, `warning`, `error` or `fatal`. Applies without a restart. |
 
 Changes made in the Configuration tab are picked up within about 30 seconds. Changing the token, the log level or the run parameters restarts the connector for you; a new `external_hostname` is routed and applied too. You don't need to restart the app.
@@ -181,6 +197,8 @@ Then the **Connector** card shows:
 - **Restart connector**, **Check now**, and when signed in **Change hostname** and **Sign out**.
 
 The **Home Assistant proxy settings** card appears while there is something to do: a restart to apply the change, or a snippet to add yourself.
+
+The **Country filter** card (shown once a list is set, or from **Set countries** while it is empty) shows the allowed and blocked lists, how many requests were refused and the country of the last one. **Allowed countries** and **Blocked countries** take comma-separated codes.
 
 The **Settings** card shows the setup type, log level and run parameters, with a **Notifications** switch. The **Phones** card has one switch per Companion app linked to this Home Assistant; phones are found automatically every 5 minutes, and new phones are switched on.
 
