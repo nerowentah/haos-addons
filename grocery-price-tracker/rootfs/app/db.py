@@ -448,6 +448,17 @@ class Database:
                     ),
                 )
 
+    def retire_vendors(self, keys: Sequence[str]) -> None:
+        """Remove withdrawn presets that nothing uses (a vendor with product URLs is kept, so no price is lost)."""
+
+        with self.tx() as conn:
+            for key in keys:
+                conn.execute(
+                    "DELETE FROM vendors WHERE key = ? AND preset = 1"
+                    " AND NOT EXISTS (SELECT 1 FROM offers WHERE offers.vendor_id = vendors.id)",
+                    (key,),
+                )
+
     def vendors(self) -> list[Vendor]:
         return [_vendor(r) for r in self._rows("SELECT * FROM vendors ORDER BY country, preset DESC, name")]
 

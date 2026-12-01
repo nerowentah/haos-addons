@@ -1,11 +1,16 @@
 # Changelog
 
+## 0.6.1
+
+- **Only stores the app can read are built in.** Mydin, Giant (Malaysia) and Giant (Singapore) are removed again (their sites serve no readable prices); one that already has product URLs is kept, so no price you entered is lost.
+- **Added The Meat Club** (Singapore, Shopify): search and price refresh work like Village Grocer and Jaya Grocer.
+
 ## 0.6.0
 
 - **The price comparison is its own page.** The panel now has two tabs: **Price comparison** and **Overview & settings** (the overview, cheapest to buy, product URLs, home inventory and vendors).
 - **The comparison works like a spreadsheet:** click a column heading to sort (again to reverse, a third time to clear), pick one store in the **Store** dropdown to see only its column, and use the search box (Enter still searches every shop online).
 - **Cheapest to purchase at each store:** a new table lists, for every store, the items where it has the lowest price (RM with RM, S$ with S$), what you would pay for the quantity to buy, and what the next-best store charges. Switch stores with its dropdown.
-- **More stores:** Mydin, Giant (Malaysia) and Giant (Singapore) are added. Checked against the live sites, none of them serves prices a plain request can read, so their prices are entered by hand next to the other stores' (the vendor card says so). AEON (myAEON2go) still answers with DataDome bot protection; the app does not try to get past it, so enter its prices by hand too.
+- **More stores:** Mydin, Giant (Malaysia) and Giant (Singapore) are added as stores whose prices you enter by hand (withdrawn in 0.6.1). AEON (myAEON2go) still answers with DataDome bot protection; the app does not try to get past it, so enter its prices by hand too.
 - Shared panel update: tabs, sortable headings and dropdown filters for tables.
 - **Removed KPDN PriceCatcher** (its shelf prices were not relevant to online stores). Its options are ignored if still set, and its tables are dropped from the database.
 - The daily history cleanup now runs with the validity check.
