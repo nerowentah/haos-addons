@@ -293,7 +293,7 @@ def state(app: App) -> dict[str, object]:
         {
             "page": "comparison",
             "title": "Cheapest to buy at each store",
-            "icon": "mdi:store-check",
+            "icon": "mdi:basket",
             "cards": [_store_picks_card(view)],
         },
         {
@@ -322,7 +322,7 @@ def state(app: App) -> dict[str, object]:
         "title": TITLE,
         "subtitle": f"Version {app.version} · {len(items)} items tracked · {to_buy} to buy",
         "pages": [
-            {"id": "comparison", "title": "Price comparison", "icon": "mdi:table-large"},
+            {"id": "comparison", "title": "Price comparison", "icon": "mdi:format-list-checks"},
             {"id": "overview", "title": "Overview & settings", "icon": "mdi:cart"},
         ],
         "sections": sections,
@@ -835,7 +835,7 @@ def _store_picks_card(view: View) -> dict[str, object]:
         "id": "store-picks",
         "wide": True,
         "title": "Cheapest to purchase at each store",
-        "icon": "mdi:store-check",
+        "icon": "mdi:basket",
         "subtitle": "Items where the store has the lowest price (RM with RM, S$ with S$); the dropdown switches stores",
         "stats": [stat("Stores with a cheapest item", len(stores)), stat("Cheapest picks", len(picks))],
         "table": table(
