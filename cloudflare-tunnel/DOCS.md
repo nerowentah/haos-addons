@@ -130,11 +130,13 @@ Set `geoip_allowed_countries` (and optionally `geoip_blocked_countries`) to two-
    ```
    cloudflared service install eyJhIjoi...
    ```
-   Copy just the token — the `eyJhIjoi...` part — into this app's **tunnel_token** option (Configuration tab) and save. You can skip the rest of Cloudflare's instructions; this app is the connector.
+   In the panel's **Set up** card choose **Paste tunnel token** and paste it (the whole command works too), or put just the `eyJhIjoi...` part into this app's **tunnel_token** option (Configuration tab). You can skip the rest of Cloudflare's instructions; this app is the connector.
 4. In the tunnel's **Public Hostname** tab, add how you reach Home Assistant, for example `home.example.com` → `http://homeassistant:8123`.
 5. Optionally set `external_hostname` to that hostname, so the panel links to it and checks that it answers.
 
 The panel shows **Connected** within a few seconds of saving the token.
+
+This is the least-access setup: a tunnel token only lets a connector run that one tunnel and carries no API permissions, so there is nothing to scope. **Sign in with Cloudflare** instead has Cloudflare issue the app an API token for your domain (kept in `/data`); Cloudflare chooses its name and permissions, so use the Zero Trust token when you want the narrowest access.
 
 ## Configuration
 

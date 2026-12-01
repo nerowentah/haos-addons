@@ -45,6 +45,7 @@ SHARED: dict[str, tuple[str, ...] | str] = {
     "maintenance.py": ("lg-webos-devmode-mgmt", "tnb-usage-checker"),
     "unpaid.py": ("ranhill-saj-bill-checker", "tnb-usage-checker"),
     "reach.py": ("cloudflare-tunnel", "ssl-cert-manager"),
+    "cftoken.py": ("cloudflare-tunnel", "ssl-cert-manager"),
 }
 
 
