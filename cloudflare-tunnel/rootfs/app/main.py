@@ -1003,7 +1003,7 @@ class App:
         active = config.geoip_active
         card: dict[str, object] = {
             "title": "Country filter",
-            "icon": "mdi:earth",
+            "icon": "mdi:web",
             "subtitle": "Only visitors from the allowed countries reach Home Assistant through the tunnel",
             "badge": badge("Active", "ok") if active else badge("Off"),
             "stats": [
@@ -1018,14 +1018,14 @@ class App:
                     "Allowed countries",
                     prompt="Countries that may connect, as two-letter codes, e.g. MY, SG (empty: every country)",
                     prompt_value=", ".join(config.geoip_allowed),
-                    icon="mdi:earth-plus",
+                    icon="mdi:check-circle",
                 ),
                 action(
                     "geoip_blocked",
                     "Blocked countries",
                     prompt="Countries that are always refused, e.g. CN, RU (empty: none)",
                     prompt_value=", ".join(config.geoip_blocked),
-                    icon="mdi:earth-remove",
+                    icon="mdi:shield-alert",
                 ),
             ],
         }
