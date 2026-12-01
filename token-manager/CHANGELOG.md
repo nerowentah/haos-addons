@@ -4,6 +4,7 @@
 
 - **Revoke tokens** (opt-in, option `allow_revoke`): backs up the auth store, stops Home Assistant, removes the chosen tokens, starts it again, and restores the backup if it does not come back. Needs the Supervisor `manager` role and read-write access to the configuration folder.
 - **Stale sessions:** `stale_session_days` flags unused login sessions; each session has its own card with a Revoke button; **Clean up now** and optional daily **auto_cleanup** at `cleanup_hour`.
+
 ## 0.2.0
 
 - **Renamed from API Key Manager to Token Manager.** The slug (`token_manager`) and image changed, so Home Assistant sees a new app: install Token Manager, then uninstall the old one. Review states and notes are not carried over.
