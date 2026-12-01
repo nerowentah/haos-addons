@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- **Country restriction.** New options `geoip_allowed_countries` and `geoip_blocked_countries` (two-letter codes such as `MY`, `SG`). Visitors from other countries get HTTP 403 before anything reaches Home Assistant. The country is the `CF-IPCountry` header Cloudflare adds, so no database or extra token is needed. List changes apply without a restart; the panel shows how many requests were refused. Off by default.
+- With the filter on, the tunnel route goes through a small proxy inside the app (`http://127.0.0.1:36501`); the usual tunnel check and rollback apply. With a Zero Trust token, set the hostname's service to that address yourself (see DOCS).
+
 ## 0.3.12
 
 - Shared panel update: tables can have tabs, sortable headings and dropdown filters (used by Grocery Price Tracker).

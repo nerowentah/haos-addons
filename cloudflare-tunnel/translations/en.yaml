@@ -14,6 +14,12 @@ configuration:
   origin_tls:
     name: Origin certificate check
     description: How the tunnel checks Home Assistant's certificate when it uses HTTPS. auto (default) - check it when the SSL Cert Manager app knows the certificate, otherwise skip the check as before, and undo a change that breaks the tunnel. verify - always check, never undo. skip - never check (the behaviour before 0.3.0).
+  geoip_allowed_countries:
+    name: Allowed countries
+    description: Two-letter country codes (e.g. MY, SG) that may reach Home Assistant through the tunnel; visitors from anywhere else get HTTP 403. Empty (default) allows every country. The country comes from Cloudflare's CF-IPCountry header; unknown (XX) and Tor (T1) visitors are refused while this list is set. Does not affect access from your home network. Applies without a restart.
+  geoip_blocked_countries:
+    name: Blocked countries
+    description: Two-letter country codes that are always refused, even if listed above. Empty (default) blocks none. Applies without a restart.
   run_parameters:
     name: Run parameters
     description: Extra cloudflared flags, e.g. --protocol=quic or --region=us. Only connection flags are allowed (--edge-bind-address, --edge-ip-version, --grace-period, --ha-connections, --protocol, --region, --retries, --tag); anything else is rejected so a bad option can never break the connector.

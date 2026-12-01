@@ -8,6 +8,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 import threading
 import time
@@ -18,6 +19,7 @@ from types import FrameType
 
 import account as acc
 import cloudflared as cf
+import geofilter
 import ha_proxy
 import origin_tls as otls
 import reach
@@ -29,6 +31,7 @@ from config import (
     apply_log_level,
     load_config,
     load_options,
+    parse_countries,
     parse_hostname,
 )
 from safefile import atomic_write
@@ -75,6 +78,7 @@ HOSTNAME_MAX_CHARS = 253  # the longest DNS name
 REACH_CHECK_SECONDS = 600  # how often the public hostname is tried from outside
 REACH_FIRST_CHECK_SECONDS = 20  # after a (re)connect: give DNS and the edge a moment
 ORIGIN_CHECK_SECONDS = 30  # how often SSL Cert Manager's status.json is compared with the route
+GEOIP_LIST_MAX_CHARS = 200
 VERIFY_CONNECT_SECONDS = 60  # after a change: the connector must be connected again by then
 VERIFY_PROBES = 3
 VERIFY_PROBE_GAP_SECONDS = 10
@@ -195,6 +199,7 @@ class App:
         manager_status: Path = otls.MANAGER_STATUS,
         status_file: Path = otls.TUNNEL_STATUS,
         sleep: Callable[[float], None] = time.sleep,
+        country_filter: geofilter.GeoFilter | None = None,
     ) -> None:
         self.config = config
         self.raw_options = raw_options or {}  # as stored: !secret references, never their values
@@ -229,6 +234,9 @@ class App:
         self.status_file = status_file
         self.sleep = sleep
         self.next_origin_check = 0.0
+        self.next_geofilter_check = 0.0
+        self.geofilter = country_filter or geofilter.GeoFilter()
+        self.geofilter.set_rules(config.geoip_allowed, config.geoip_blocked)
         self._manager_digest: str | None = None
         self.verify: dict[str, object] = {}
         self._verify_stage: str | None = None
@@ -295,6 +303,16 @@ class App:
         if old.origin_tls != config.origin_tls:
             self._set_tunnel(rejected_origin=None)
             self.next_origin_check = 0.0
+        if (old.geoip_allowed, old.geoip_blocked) != (config.geoip_allowed, config.geoip_blocked):
+            self.geofilter.set_rules(config.geoip_allowed, config.geoip_blocked)
+            _LOGGER.info(
+                "Country filter: allowed %s, blocked %s",
+                ", ".join(config.geoip_allowed) or "every country",
+                ", ".join(config.geoip_blocked) or "none",
+            )
+        if old.geoip_active != config.geoip_active:
+            self._set_tunnel(rejected_origin=None)
+            self.next_origin_check = 0.0  # the route switches between Home Assistant and the filter
         if old.daemon_spec() != config.daemon_spec():
             _LOGGER.info("Tunnel options changed; restarting the connector")
             self.daemon.restart()
@@ -404,8 +422,8 @@ class App:
             self.steps.append(step)
         self.wake.set()
 
-    def _origin_plan(self) -> otls.Origin:
-        """Where the tunnel should send traffic, and how it checks the certificate there."""
+    def _upstream_plan(self) -> otls.Origin:
+        """Home Assistant as the tunnel reaches it, and how it checks the certificate there."""
 
         try:
             core = self.supervisor.core_info()
@@ -413,6 +431,24 @@ class App:
             core = {}
         manager = otls.read_manager(self.manager_status)
         return otls.plan(self.config.origin_tls, core, manager, self.config.external_hostname)
+
+    def _origin_plan(self) -> otls.Origin:
+        """Where the tunnel should send traffic: Home Assistant, or the country filter in front of it."""
+
+        upstream = self._upstream_plan()
+        self.geofilter.set_upstream(upstream)
+        if self.config.geoip_active:
+            return otls.Origin(geofilter.URL, note=f"through the country filter, then {upstream.describe()}")
+        return upstream
+
+    def _sync_geofilter(self) -> None:
+        """Keep the filter's rules and upstream current (also in token mode, where the route is not ours)."""
+
+        self.geofilter.set_rules(self.config.geoip_allowed, self.config.geoip_blocked)
+        if time.monotonic() < self.next_geofilter_check:
+            return
+        self.next_geofilter_check = time.monotonic() + ORIGIN_CHECK_SECONDS
+        self.geofilter.set_upstream(self._upstream_plan())
 
     def _write_origin(self, tunnel_id: str, hostname: str, origin: otls.Origin) -> bool:
         """Point the ingress rule at ``origin``; True when config.yml changed."""
@@ -565,7 +601,10 @@ class App:
 
     # -- Origin TLS: follow SSL Cert Manager (loop thread) -------------------------------
     def _can_roll_back(self) -> bool:
-        return self.config.origin_tls == otls.ORIGIN_AUTO and self.account.has_previous()
+        # Never fall back to the unfiltered route while a country filter is wanted.
+        return (
+            self.config.origin_tls == otls.ORIGIN_AUTO and not self.config.geoip_active and self.account.has_previous()
+        )
 
     def _watch_origin(self) -> None:
         """Re-point the route when SSL Cert Manager (or Home Assistant's SSL) changes what the origin should be."""
@@ -708,6 +747,7 @@ class App:
             "hostname": self.config.external_hostname or None,
             "origin": origin.describe() if origin else None,
             "origin_tls": self.config.origin_tls,
+            "geoip": {"allowed": list(self.config.geoip_allowed), "blocked": list(self.config.geoip_blocked)},
             "verify": self.verify or None,
             "connector": self.daemon.status.state,
         }
@@ -746,6 +786,17 @@ class App:
         self.update_options(lambda raw: raw.__setitem__("external_hostname", hostname))
         return f"Setting up {hostname}..."
 
+    def _set_countries(self, action_id: str, text: str) -> str:
+        """Save one country list from the panel (comma- or space-separated codes; empty clears it)."""
+
+        option = f"{action_id}_countries"
+        try:
+            codes = parse_countries([part for part in re.split(r"[\s,;]+", text) if part], option)
+        except ConfigError as err:
+            raise PanelError(str(err)) from err
+        self.update_options(lambda raw: raw.__setitem__(option, list(codes)))
+        return f"{'Allowed' if action_id == 'geoip_allowed' else 'Blocked'} countries: {', '.join(codes) or 'none'}"
+
     def panel_action(self, action_id: str, args: PanelArgs) -> str | None:
         """Handle a panel button (slow work is queued for the loop thread)."""
 
@@ -755,6 +806,8 @@ class App:
             return "Restarting the connector..."
         if action_id == "hostname":
             return self._set_hostname(args.text("text", max_len=HOSTNAME_MAX_CHARS))
+        if action_id in ("geoip_allowed", "geoip_blocked"):
+            return self._set_countries(action_id, args.text("text", max_len=GEOIP_LIST_MAX_CHARS))
         login_only = {"login", "retry", "overwrite_dns", "sign_out"}
         if action_id in login_only and self.config.mode != MODE_LOGIN:
             raise PanelError("This app uses a Zero Trust token; clear tunnel_token in the Configuration tab to sign in")
@@ -944,6 +997,48 @@ class App:
                 )
         return rows
 
+    def _geoip_card(self, config: Config) -> dict[str, object]:
+        """The country filter: lists, what it refused, and the two list editors."""
+
+        active = config.geoip_active
+        card: dict[str, object] = {
+            "title": "Country filter",
+            "icon": "mdi:web",
+            "subtitle": "Only visitors from the allowed countries reach Home Assistant through the tunnel",
+            "badge": badge("Active", "ok") if active else badge("Off"),
+            "stats": [
+                stat("Allowed", ", ".join(config.geoip_allowed) or "Every country"),
+                stat("Blocked", ", ".join(config.geoip_blocked) or "None"),
+                stat("Refused", self.geofilter.blocked),
+                stat("Last refused", self.geofilter.last_country or "-"),
+            ],
+            "actions": [
+                action(
+                    "geoip_allowed",
+                    "Allowed countries",
+                    prompt="Countries that may connect, as two-letter codes, e.g. MY, SG (empty: every country)",
+                    prompt_value=", ".join(config.geoip_allowed),
+                    icon="mdi:check-circle",
+                ),
+                action(
+                    "geoip_blocked",
+                    "Blocked countries",
+                    prompt="Countries that are always refused, e.g. CN, RU (empty: none)",
+                    prompt_value=", ".join(config.geoip_blocked),
+                    icon="mdi:shield-alert",
+                ),
+            ],
+        }
+        if active and config.mode != MODE_LOGIN:
+            card["notice"] = notice(
+                f"With a Zero Trust token, set the public hostname's service to {geofilter.URL} in Cloudflare "
+                "Zero Trust; until then nothing is filtered.",
+                "warn",
+            )
+        elif active and not self.geofilter.running:
+            card["notice"] = notice("The filter is not running: see the app log.", "error")
+        return card
+
     def panel_state(self) -> dict[str, object]:
         """The panel view model."""
 
@@ -1047,7 +1142,7 @@ class App:
         tunnel_cards = [card for card in (setup or tunnel, self._proxy_card()) if card]
         sections: list[dict[str, object]] = [
             {"title": "Tunnel", "icon": "mdi:cloud-lock", "cards": tunnel_cards},
-            {"title": "Settings", "icon": "mdi:cog", "cards": [settings, phones]},
+            {"title": "Settings", "icon": "mdi:cog", "cards": [settings, self._geoip_card(config), phones]},
         ]
         return {
             "title": "Cloudflare Tunnel",
@@ -1072,6 +1167,7 @@ class App:
             self.next_phone_check = now + PHONE_CHECK_SECONDS
             self.refresh_phones()
         self._setup()
+        self._sync_geofilter()
         self._watch_origin()
         self.daemon.poll()
         if self.daemon.ready:
@@ -1083,6 +1179,10 @@ class App:
     def run(self) -> None:
         """Start the connector and run the loop until stopped."""
 
+        try:
+            self.geofilter.start()
+        except OSError as err:
+            _LOGGER.error("Country filter could not start: %s", err)  # noqa: TRY400 - the message says it all
         self.daemon.start()
         if self.daemon.ready:
             self._begin_verify("starting", rollback=False)
@@ -1098,6 +1198,7 @@ class App:
                 self.wake.wait(min(max(deadline - time.monotonic(), MIN_SLEEP_SECONDS), LOOP_SECONDS))
         finally:
             self.daemon.stop()
+            self.geofilter.stop()
             self.store.save()
             _LOGGER.info("Stopped")
 

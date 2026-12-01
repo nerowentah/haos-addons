@@ -39,6 +39,7 @@ ALLOWED_RUN_PARAMETERS = (
     "--tag",
 )
 _RUN_PARAMETER_RE = re.compile(r"^(--[a-z-]+)=.*$")
+_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
 # A public DNS name such as home.example.com: no scheme, port or path.
 _HOSTNAME_RE = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 
@@ -100,6 +101,14 @@ class Config:
     run_parameters: tuple[str, ...] = ()
     log_level: LogLevel = "info"
     origin_tls: OriginTls = "auto"
+    geoip_allowed: tuple[str, ...] = ()  # ISO 3166 country codes that may connect (empty: every country)
+    geoip_blocked: tuple[str, ...] = ()  # codes that may not, even when allowed above
+
+    @property
+    def geoip_active(self) -> bool:
+        """Whether the country filter sits in front of Home Assistant."""
+
+        return bool(self.geoip_allowed or self.geoip_blocked)
 
     @property
     def mode(self) -> Mode:
@@ -173,6 +182,25 @@ def parse_hostname(value: object) -> Hostname:
     return Hostname(text)
 
 
+def parse_countries(value: object, option: str) -> tuple[str, ...]:
+    """Two-letter country codes, upper-cased and without duplicates; raises ConfigError for anything else."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ConfigError(f"{option} must be a list of two-letter country codes, e.g. MY")
+    codes: list[str] = []
+    for item in value:
+        code = str(item or "").strip().upper()
+        if not code:
+            continue
+        if not _COUNTRY_RE.match(code):
+            raise ConfigError(f"{option} entry '{item}' is not a two-letter country code such as MY or SG")
+        if code not in codes:
+            codes.append(code)
+    return tuple(codes)
+
+
 def load_config(raw: dict[str, object]) -> Config:
     """Validate raw options and produce a Config.
 
@@ -189,6 +217,8 @@ def load_config(raw: dict[str, object]) -> Config:
         run_parameters=_run_parameters(raw),
         log_level=parse_log_level(raw),
         origin_tls=_origin_tls(raw),
+        geoip_allowed=parse_countries(raw.get("geoip_allowed_countries"), "geoip_allowed_countries"),
+        geoip_blocked=parse_countries(raw.get("geoip_blocked_countries"), "geoip_blocked_countries"),
     )
 
 

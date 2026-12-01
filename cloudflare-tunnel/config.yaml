@@ -1,5 +1,5 @@
 name: "Cloudflare Tunnel"
-version: "0.3.12"
+version: "0.4.0"
 slug: "cloudflare_tunnel"
 description: >-
   Connect Home Assistant to the Internet through a Cloudflare Tunnel without
@@ -30,6 +30,8 @@ options:
   notify_on_failure: true
   run_parameters: []
   origin_tls: auto
+  geoip_allowed_countries: []
+  geoip_blocked_countries: []
   log_level: info
 schema:
   tunnel_token: password?
@@ -38,4 +40,8 @@ schema:
   run_parameters:
     - match(^\s*((--edge-bind-address|--edge-ip-version|--grace-period|--ha-connections|--protocol|--region|--retries|--tag)=.+)?\s*$)?
   origin_tls: list(auto|verify|skip)?
+  geoip_allowed_countries:
+    - match(^[A-Za-z]{2}$)?
+  geoip_blocked_countries:
+    - match(^[A-Za-z]{2}$)?
   log_level: list(trace|debug|info|notice|warning|error|fatal)?
