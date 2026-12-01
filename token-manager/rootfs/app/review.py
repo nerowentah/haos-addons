@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal
 
-from auth_store import KIND_LONG_LIVED, Key, Snapshot, User
+from auth_store import KIND_LONG_LIVED, KIND_SESSION, Key, Snapshot, User
 
 type State = Literal["unreviewed", "approved", "suspicious"]
 STATE_UNREVIEWED: Final = "unreviewed"
@@ -117,6 +117,33 @@ def all_flags(
                 key, users[key.user_id], now, unused_days, duplicates=duplicates, extra_vague=extra_vague
             )
     return result
+
+
+def stale_sessions(snapshot: Snapshot, now: datetime, stale_days: int) -> list[Key]:
+    """Login sessions that are expired or unused for ``stale_days`` (0 = off), oldest first.
+
+    Each user's most recently used session is kept, and so is a session whose
+    user is deactivated (it is dead already and leaves with the user).
+    """
+
+    if stale_days <= 0:
+        return []
+    active = {u.user_id for u in snapshot.users if u.is_active}
+    oldest = datetime.min.replace(tzinfo=UTC)
+    found: list[Key] = []
+    for user_id in active:
+        sessions = snapshot.keys_of(user_id, KIND_SESSION)
+        if not sessions:
+            continue
+        newest = max(sessions, key=lambda s: s.last_used_at or s.created_at or oldest)
+        for session in sessions:
+            if session is newest:
+                continue
+            touched = session.last_used_at or session.created_at
+            expired = session.expires_at is not None and session.expires_at <= now
+            if expired or (touched is not None and now - touched > timedelta(days=stale_days)):
+                found.append(session)
+    return sorted(found, key=lambda s: s.last_used_at or s.created_at or oldest)
 
 
 def parse_state(value: object) -> State | None:

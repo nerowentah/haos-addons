@@ -1,11 +1,13 @@
 name: "Token Manager"
-version: "0.2.0"
+version: "0.3.0"
 slug: "token_manager"
 description: >-
   Every Home Assistant user's long-lived access tokens (API keys) in one
   place: description, owner, created, last used and from where, with
   automatic flags for unused, vague and admin keys and a review state and
-  note for each one. Login sessions can be listed too. Read-only.
+  note for each one. Login sessions can be listed too. Revoking tokens
+  (opt-in) briefly stops Home Assistant and edits its auth store, with a
+  backup; stale sessions can be cleaned up automatically.
 url: "https://github.com/nerowentah/haos-addons/tree/main/token-manager"
 image: "ghcr.io/nerowentah/token-manager"
 arch:
@@ -17,17 +19,26 @@ panel_icon: mdi:key-chain
 panel_title: Tokens
 homeassistant_api: true
 hassio_api: true
+hassio_role: manager
 map:
   - type: homeassistant_config
-    read_only: true
+    read_only: false
 options:
   unused_days: 90
   notify_on_new_keys: true
   vague_words: []
+  stale_session_days: 0
+  auto_cleanup: false
+  cleanup_hour: 3
+  allow_revoke: false
   log_level: info
 schema:
   unused_days: int(7,3650)
   notify_on_new_keys: bool
   vague_words:
     - str
+  stale_session_days: int(0,3650)
+  auto_cleanup: bool
+  cleanup_hour: int(0,23)
+  allow_revoke: bool
   log_level: list(trace|debug|info|notice|warning|error|fatal)?

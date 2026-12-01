@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
@@ -87,6 +88,41 @@ class AppTest(unittest.TestCase):
         with self.assertRaises(webui.PanelError):
             self.app.panel_toggle("notify_on_new_keys", False)
         self.assertEqual(self.sup.written, [])
+
+    # -- Revoking and cleanup ---------------------------------------------------------
+    def test_revoking_is_refused_until_allowed(self) -> None:
+        with self.assertRaises(webui.PanelError):
+            self._action("revoke", key="llat-test")
+        self.assertIn("How to revoke", self._state_text())
+        self.assertNotIn('"Revoke"', self._state_text())
+
+    def test_allowed_revoke_shows_buttons_and_runs_in_the_background(self) -> None:
+        self.app.config = config.load_config({**RESOLVED, "allow_revoke": True, "stale_session_days": 30})
+        text = self._state_text()
+        self.assertIn('"Revoke"', text)
+        self.assertIn("Stale sessions", text)
+        self.app.start_revoke = lambda ids, what: self.started.append((ids, what))  # type: ignore[method-assign]
+        self.started: list[tuple[list[str], str]] = []
+        self._action("revoke", key="llat-test")
+        self.assertEqual(self.started[0][0], ["llat-test"])
+
+    def test_cleanup_preview_needs_a_threshold(self) -> None:
+        self.assertIn("stale_session_days", self._action("cleanup_preview") or "")
+
+    def test_automatic_cleanup_runs_once_in_its_hour(self) -> None:
+        self.app.config = config.load_config(
+            {**RESOLVED, "allow_revoke": True, "auto_cleanup": True, "stale_session_days": 30, "cleanup_hour": 3}
+        )
+        started: list[list[str]] = []
+        self.app.start_revoke = lambda ids, what: started.append(ids)  # type: ignore[method-assign]  # noqa: ARG005
+        self.app.cleanup_candidates = lambda: [self.app.snapshot.keys[0]]  # type: ignore[method-assign,union-attr]
+        wrong_hour = datetime(2026, 11, 9, 14, 0).astimezone()
+        self.app.maybe_cleanup(wrong_hour)
+        self.assertEqual(started, [])
+        right_hour = datetime(2026, 11, 9, 3, 0).astimezone()
+        self.app.maybe_cleanup(right_hour)
+        self.app.maybe_cleanup(right_hour)  # the same day again: nothing
+        self.assertEqual(len(started), 1)
 
     # -- Panel ------------------------------------------------------------------------
     def test_panel_never_shows_secrets_or_system_users(self) -> None:

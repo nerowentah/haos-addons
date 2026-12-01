@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Home Assistant app: Token Manager - every user's long-lived access tokens, with a review of each one."""
+"""Home Assistant app: Token Manager - every user's tokens: review them, revoke them, clean up stale sessions."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from types import FrameType
 
 import redact
 import review
-from auth_store import KIND_LONG_LIVED, KIND_SESSION, AuthReader, AuthStoreError, Key, Snapshot, User
+import revoker
+from auth_store import AUTH_PATH, KIND_LONG_LIVED, KIND_SESSION, AuthReader, AuthStoreError, Key, Snapshot, User
 from config import Config, ConfigError, apply_log_level, load_config, load_options
 from store import Store
 from supervisor import (
@@ -54,6 +55,8 @@ PHONE_CHECK_SECONDS = 300
 STORE_SAVE_SECONDS = 60
 FAILURES_BEFORE_NOTIFY = 3
 MAX_SESSIONS_SHOWN = 20
+MAX_CLEANUP_PER_RUN = 200
+PREVIEW_NAMES = 8
 WEB_DIR = Path(__file__).resolve().parent / "web"
 NOTIFICATION_ID = "token_manager"
 USERS_PATH = "/config/users"
@@ -120,6 +123,12 @@ def _flag_text(flag: review.Flag, key: Key, config: Config) -> str:
     return texts[flag]
 
 
+def label_of(key: Key) -> str:
+    """What to call a token in a prompt."""
+
+    return key.name or key.client_id or "(no description)"
+
+
 def _revoke_hint(user: User) -> str:
     return (
         f"Revoke it from {user.name}'s profile (Profile → Security → Long-lived access tokens → Delete). "
@@ -161,6 +170,9 @@ class App:
         self.options_lock = threading.Lock()
         self.lock = threading.Lock()  # store sections changed from the panel thread
         self.pending: tuple[dict[str, object], Config] | None = None
+        self.revoking = False  # a revoke run (Core stop/start) is in progress
+        self.revoke_result: str | None = None
+        self.auth_path = reader.path if reader else AUTH_PATH
 
     # -- Options (panel + Configuration tab, applied without a restart) -------------
     def view_config(self) -> Config:
@@ -326,6 +338,76 @@ class App:
                 "_new",
             )
 
+    # -- Revoking and cleanup -------------------------------------------------------------
+    def _token(self, key_id: str) -> Key:
+        snapshot = self.snapshot
+        for key in snapshot.keys if snapshot else ():
+            if key.key_id == key_id:
+                return key
+        raise PanelError("That token is no longer listed; reload the page")
+
+    def cleanup_candidates(self) -> list[Key]:
+        """Stale login sessions the cleanup would revoke."""
+
+        if self.snapshot is None:
+            return []
+        found = review.stale_sessions(self.snapshot, datetime.now(UTC), self.config.stale_session_days)
+        return found[:MAX_CLEANUP_PER_RUN]
+
+    def start_revoke(self, token_ids: list[str], what: str) -> None:
+        """Revoke tokens in the background (Core restarts); any thread."""
+
+        if not self.config.allow_revoke:
+            raise PanelError("Revoking is off. Switch on 'Allow revoking' in Settings first")
+        with self.lock:
+            if self.revoking:
+                raise PanelError("A revoke is already running")
+            self.revoking = True
+        threading.Thread(target=self._revoke_worker, args=(token_ids, what), name="revoke", daemon=True).start()
+
+    def _revoke_worker(self, token_ids: list[str], what: str) -> None:
+        try:
+            outcome = revoker.revoke(self.supervisor, token_ids, auth_path=self.auth_path)
+            result = f"Revoked {outcome.removed} {what}. Home Assistant was restarted."
+            title = "Tokens revoked"
+        except revoker.RevokeError as err:
+            result = f"Revoke failed: {err}"
+            title = "Revoke failed"
+            _LOGGER.error("%s", result)  # noqa: TRY400 - no traceback needed
+        except Exception:
+            _LOGGER.exception("Revoke failed unexpectedly")
+            result = "Revoke failed unexpectedly; see the app log. Check that Home Assistant is running."
+            title = "Revoke failed"
+        with self.lock:
+            self.revoke_result = result
+            self.revoking = False
+        self.reader.force()
+        self.next_read = 0.0
+        self.wake.set()
+        try:
+            self.notify(title, result, "_revoke")
+        except SupervisorError:
+            _LOGGER.warning("Could not send the revoke notification")
+
+    def maybe_cleanup(self, now: datetime | None = None) -> None:
+        """Once a day, in the configured hour, revoke the stale sessions (opt-in)."""
+
+        config = self.config
+        if not (config.auto_cleanup and config.allow_revoke and config.stale_session_days > 0) or self.revoking:
+            return
+        moment = (now or datetime.now()).astimezone()
+        today = moment.date().isoformat()
+        if moment.hour != config.cleanup_hour or self.store.section("cleanup").get("date") == today:
+            return
+        found = self.cleanup_candidates()
+        with self.lock:
+            self.store.section("cleanup")["date"] = today
+            self.store.dirty = True
+        if not found:
+            return
+        _LOGGER.info("Cleaning up %d stale session(s)", len(found))
+        self.start_revoke([k.key_id for k in found], f"stale session(s) ({len(found)} found)")
+
     # -- Panel callbacks (HTTP thread) ---------------------------------------------------
     def _key(self, key_id: str) -> Key:
         snapshot = self.snapshot
@@ -346,12 +428,12 @@ class App:
                 self.store.section("view")[name] = value
                 self.store.dirty = True
             return
-        if toggle_id == "notify_on_new_keys":
-            self.update_options(lambda raw: raw.__setitem__("notify_on_new_keys", value))
+        if toggle_id in {"notify_on_new_keys", "allow_revoke", "auto_cleanup"}:
+            self.update_options(lambda raw: raw.__setitem__(toggle_id, value))
             return
         raise PanelError("Unknown setting")
 
-    def panel_action(self, action_id: str, args: PanelArgs) -> str | None:
+    def panel_action(self, action_id: str, args: PanelArgs) -> str | None:  # noqa: PLR0911
         """Handle a panel button."""
 
         if action_id == "reread":
@@ -359,6 +441,24 @@ class App:
             self.next_read = 0.0
             self.wake.set()
             return "Reading the keys again..."
+        if action_id == "cleanup_preview":
+            found = self.cleanup_candidates()
+            if self.config.stale_session_days <= 0:
+                return "Set 'stale_session_days' in the Configuration tab first"
+            if not found:
+                return f"No stale sessions (unused for over {self.config.stale_session_days} days)"
+            names = ", ".join(sorted({k.client_id or "Login session" for k in found})[:PREVIEW_NAMES])
+            return f"{len(found)} stale session(s) would be revoked ({names})"
+        if action_id == "cleanup_now":
+            found = self.cleanup_candidates()
+            if not found:
+                return "No stale sessions to clean up"
+            self.start_revoke([k.key_id for k in found], f"stale session(s) ({len(found)} found)")
+            return f"Revoking {len(found)} stale session(s); Home Assistant restarts shortly"
+        if action_id == "revoke":
+            target = self._token(args.ident("key", max_len=KEY_ID_MAX_CHARS))
+            self.start_revoke([target.key_id], "token")
+            return "Revoking; Home Assistant restarts shortly"
         key = self._key(args.ident("key", max_len=KEY_ID_MAX_CHARS))
         label = key.name or "(no description)"
         if action_id == "review":
@@ -450,13 +550,24 @@ class App:
                 prompt_value=entry.note,
             )
         )
-        actions.append(action("revoke_help", "How to revoke", args, icon="mdi:key-remove"))
+        if self.config.allow_revoke:
+            actions.append(
+                action(
+                    "revoke",
+                    "Revoke",
+                    args,
+                    danger=True,
+                    icon="mdi:key-remove",
+                    confirm=f"Revoke '{label_of(key)}'? Home Assistant restarts for about a minute and "
+                    "anything using this token stops working.",
+                )
+            )
+        else:
+            actions.append(action("revoke_help", "How to revoke", args, icon="mdi:key-remove"))
         card["actions"] = actions
         return card
 
-    def _user_card(
-        self, user: User, keys: list[Key], sessions: list[Key], hidden: int, now: datetime
-    ) -> dict[str, object]:
+    def _user_card(self, user: User, keys: list[Key], sessions: list[Key], hidden: int) -> dict[str, object]:
         status = "Active" if user.is_active else "Deactivated"
         parts = [f"@{user.username}" if user.username else "", user.role, status]
         if user.local_only:
@@ -473,21 +584,36 @@ class App:
             card["notice"] = notice(
                 f"{hidden} approved key(s) hidden. Switch on 'Show approved keys' to see them.", "neutral"
             )
-        if self.view("show_sessions") and sessions:
-            rows = []
-            for session in sessions[:MAX_SESSIONS_SHOWN]:
-                used = _ago(session.last_used_at, now) or "never"
-                where = f" from {session.last_used_ip}" if session.last_used_ip else ""
-                rows.append(
-                    row(
-                        session.client_id or "Login session",
-                        f"Signed in {_ago(session.created_at, now) or '-'} · last used {used}{where}",
-                        icon="mdi:monitor-cellphone",
-                    )
+        return card
+
+    def _session_card(self, session: Key, stale: bool, now: datetime) -> dict[str, object]:
+        used = _ago(session.last_used_at, now) or "never"
+        card: dict[str, object] = {
+            "title": session.client_id or "Login session",
+            "icon": "mdi:monitor-cellphone",
+            "subtitle": "Login session",
+            "badge": badge("Stale", "warn") if stale else badge("Active", "ok"),
+            "stats": [
+                stat("Signed in", _ago(session.created_at, now)),
+                stat("Last used", used),
+                stat("Last IP", session.last_used_ip or None),
+                stat("Expires", _ahead(session.expires_at, now)),
+            ],
+        }
+        if stale:
+            card["notice"] = notice(f"Not used for over {self.config.stale_session_days} days (or expired).", "warn")
+        if self.config.allow_revoke:
+            card["actions"] = [
+                action(
+                    "revoke",
+                    "Revoke",
+                    {"key": session.key_id},
+                    danger=True,
+                    icon="mdi:logout",
+                    confirm="Revoke this session? Home Assistant restarts for about a minute and this "
+                    "device has to sign in again.",
                 )
-            if len(sessions) > MAX_SESSIONS_SHOWN:
-                rows.append(row(f"... and {len(sessions) - MAX_SESSIONS_SHOWN} more", icon="mdi:dots-horizontal"))
-            card["links"] = rows
+            ]
         return card
 
     def panel_state(self) -> dict[str, object]:
@@ -536,23 +662,36 @@ class App:
         }
         if self.read_error:
             overview["notice"] = notice(f"Can't read the keys: {self.read_error}", "error")
+        elif self.revoking:
+            overview["notice"] = notice("Revoking... Home Assistant is restarting; this takes a minute or two.", "warn")
+        elif self.revoke_result:
+            overview["notice"] = notice(self.revoke_result, "error" if "failed" in self.revoke_result else "neutral")
 
         sections: list[dict[str, object]] = [{"title": "Summary", "icon": "mdi:view-dashboard", "cards": [overview]}]
         show_approved = self.view("show_approved")
+        stale_all = review.stale_sessions(snapshot, now, config.stale_session_days) if snapshot else []
         for user in users:
             own = snapshot.keys_of(user.user_id, KIND_LONG_LIVED) if snapshot else []
             sessions = snapshot.keys_of(user.user_id, KIND_SESSION) if snapshot else []
             rank = {k.key_id: STATE_RANK[review.review_of(reviews, k.key_id).state] for k in own}
             visible = [k for k in own if show_approved or rank[k.key_id] != STATE_RANK[review.STATE_APPROVED]]
             visible.sort(key=lambda k: rank[k.key_id])  # stable: newest first within a state
-            cards = [self._user_card(user, own, sessions, len(own) - len(visible), now)]
+            cards = [self._user_card(user, own, sessions, len(own) - len(visible))]
             cards += [self._key_card(k, user, reviews, config, now) for k in visible]
+            if self.view("show_sessions") and sessions:
+                old = {k.key_id for k in stale_all}
+                ordered = sorted(sessions, key=lambda s: s.key_id not in old)  # stale first, then newest first
+                cards += [self._session_card(s, s.key_id in old, now) for s in ordered[:MAX_SESSIONS_SHOWN]]
+                if len(ordered) > MAX_SESSIONS_SHOWN:
+                    cards[0]["links"] = [
+                        row(f"... and {len(ordered) - MAX_SESSIONS_SHOWN} more sessions", icon="mdi:dots-horizontal")
+                    ]
             sections.append({"title": user.name, "icon": "mdi:account", "cards": cards})
 
         settings = {
             "title": "Settings",
             "icon": "mdi:cog",
-            "subtitle": "Edit the unused threshold and extra vague words in the Configuration tab",
+            "subtitle": "Edit the thresholds and extra vague words in the Configuration tab",
             "stats": [stat("Unused after", config.unused_days, "days")],
             "toggles": [
                 toggle(
@@ -562,6 +701,14 @@ class App:
                     "Notify the phones below when a new API key is created or the keys can't be read",
                     icon="mdi:bell",
                 ),
+                toggle(
+                    "allow_revoke",
+                    "Allow revoking",
+                    config.allow_revoke,
+                    "Lets this app stop Home Assistant briefly and remove tokens from its auth store "
+                    "(a backup is kept)",
+                    icon="mdi:key-remove",
+                ),
                 toggle("view:show_approved", "Show approved keys", show_approved, icon="mdi:eye"),
                 toggle(
                     "view:show_sessions",
@@ -569,6 +716,38 @@ class App:
                     self.view("show_sessions"),
                     "Browser and Companion app sign-ins, listed in each user's card",
                     icon="mdi:monitor-cellphone",
+                ),
+            ],
+        }
+        cleanup = {
+            "title": "Stale sessions",
+            "icon": "mdi:broom",
+            "subtitle": "Login sessions nobody has used for a while (each user's latest session is kept)",
+            "stats": [
+                stat("Stale after", config.stale_session_days or "off", "days" if config.stale_session_days else ""),
+                stat("Stale now", len(stale_all)),
+                stat("Daily cleanup hour", f"{config.cleanup_hour:02d}:00"),
+            ],
+            "toggles": [
+                toggle(
+                    "auto_cleanup",
+                    "Clean up automatically",
+                    config.auto_cleanup,
+                    "Once a day at the hour above, revoke stale sessions (needs 'Allow revoking')",
+                    disabled=not config.allow_revoke or config.stale_session_days <= 0,
+                    icon="mdi:broom",
+                )
+            ],
+            "actions": [
+                action("cleanup_preview", "Preview", icon="mdi:eye", disabled=config.stale_session_days <= 0),
+                action(
+                    "cleanup_now",
+                    "Clean up now",
+                    danger=True,
+                    icon="mdi:broom",
+                    disabled=not config.allow_revoke or config.stale_session_days <= 0,
+                    reason="Switch on 'Allow revoking' and set stale_session_days first",
+                    confirm="Revoke every stale session now? Home Assistant restarts for about a minute.",
                 ),
             ],
         }
@@ -589,7 +768,7 @@ class App:
             ],
             "empty": "No mobile apps found. Without phones a persistent notification is used.",
         }
-        sections.append({"title": "Settings", "icon": "mdi:cog", "cards": [settings, phones]})
+        sections.append({"title": "Settings", "icon": "mdi:cog", "cards": [settings, cleanup, phones]})
         return {
             "title": "Token Manager",
             "subtitle": f"Version {self.version} · {len(keys)} key(s) across {len(users)} user(s)",
@@ -612,6 +791,7 @@ class App:
         if now >= self.next_read:
             self.next_read = now + READ_SECONDS
             self.read()
+        self.maybe_cleanup()
 
     def run(self) -> None:
         """Serve the panel and run the loop until stopped."""

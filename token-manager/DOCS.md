@@ -81,7 +81,7 @@ Owners and administrators come first, and deactivated users come last. The **use
 
 ### Revoking a key
 
-Home Assistant has no API that lets an app or another administrator delete someone else's key. This app stays read-only. To revoke a key:
+Home Assistant has no API that lets an app or another administrator delete someone else's key. By default this app stays read-only. To revoke a key by hand:
 - **The key's owner** opens **Profile → Security → Long-lived access tokens** and deletes it.
 - **An administrator** can deactivate or delete the user in **Settings → People**. A deactivated user's keys stop working at once.
 
@@ -101,7 +101,7 @@ Switch on **Show login sessions** to list each user's browser and Companion app 
 ## How it works
 
 Home Assistant keeps users and tokens in `/config/.storage/auth`. Its API only lists the keys of the user who asks, and an app talks to Home Assistant as the Supervisor, not as you. So the app reads that file directly:
-- The configuration folder is mapped **read-only** (`homeassistant_config:ro`). The app can't change it.
+- The configuration folder is mapped read-write and the app has the Supervisor `manager` role, but it only reads `.storage/auth` unless you switch on **Allow revoking**. Revoking writes a backup to `/data/backups` (last 5 kept), stops Core, removes only the tokens you chose (never system tokens), starts Core, and restores the backup if Core doesn't come back.
 - Only these fields are kept:
   - users: name, role, active
   - usernames
@@ -127,6 +127,14 @@ Home Assistant keeps users and tokens in `/config/.storage/auth`. Its API only l
 
 ## Troubleshooting
 
-- **"… not found; is Home Assistant's configuration mapped into the app?":** reinstall or update the app so the read-only `homeassistant_config` mapping is applied, then restart it.
+- **"… not found; is Home Assistant's configuration mapped into the app?":** reinstall or update the app so the `homeassistant_config` mapping is applied, then restart it.
 - **A key I just created is missing:** Home Assistant saves new keys within a second. Press **Read again**.
 - **Every key says "never" used:** your Home Assistant version doesn't record key usage yet. Update Home Assistant.
+
+## Revoking from the app (optional)
+
+Switch on **Allow revoking** in the panel's Settings. Every key and session card then has a **Revoke** button. Because Home Assistant can't do this through its API, the app edits the auth store directly: backup, stop Home Assistant, remove the token, start Home Assistant. Expect Home Assistant to be unavailable for about a minute, and revoked devices to sign in again. Revoked tokens stop working immediately.
+
+## Stale sessions
+
+Set **Stale after (days)** (`stale_session_days`, 0 = off) in the Configuration tab. Sessions unused for that long (or expired) are marked Stale. Each user's most recently used session is always kept. **Preview** lists what would go; **Clean up now** revokes them in one restart. **Clean up automatically** (`auto_cleanup`, needs Allow revoking) does the same once a day at `cleanup_hour`.
