@@ -318,6 +318,40 @@ class KeepAliveTest(unittest.TestCase):
         self.assertTrue(reply.endswith(b"/two|0"))
         self.assertEqual(self.upstream.connections, 2)
 
+    def test_visitors_share_the_upstream_connections(self) -> None:
+        for index in range(4):  # four separate visitor connections, one after another
+            conn = self.conn()
+            conn.sendall(self.request(f"/v{index}"))
+            reply, _ = read_response(conn)
+            self.assertTrue(reply.endswith(f"/v{index}|0".encode()))
+            conn.close()
+        self.assertEqual(self.upstream.connections, 1)
+
+    def test_concurrent_requests_use_separate_upstream_connections_then_pool_them(self) -> None:
+        first, second = self.conn(), self.conn()
+        first.sendall(self.request("/a"))
+        second.sendall(self.request("/b"))
+        read_response(first)
+        read_response(second)
+        self.assertLessEqual(self.upstream.connections, 2)
+        before = self.upstream.connections
+        third = self.conn()
+        third.sendall(self.request("/c"))
+        read_response(third)
+        self.assertEqual(self.upstream.connections, before)
+
+    def test_a_new_upstream_discards_pooled_connections(self) -> None:
+        conn = self.conn()
+        conn.sendall(self.request("/one"))
+        read_response(conn)
+        other = KeepAliveUpstream()
+        self.addCleanup(other.close)
+        self.filter.set_upstream(origin_tls.Origin(f"http://127.0.0.1:{other.port}"))
+        conn.sendall(self.request("/two"))
+        reply, _ = read_response(conn)
+        self.assertTrue(reply.endswith(b"/two|0"))
+        self.assertEqual([r.split(b"\r\n")[0] for r in other.requests], [b"GET /two HTTP/1.1"])
+
     def test_conflicting_lengths_are_a_400(self) -> None:
         reply = fetch(
             self.filter.port,

@@ -48,7 +48,8 @@ URL = f"http://{HOST}:{PORT}"
 MAX_HEAD_BYTES = 64 * 1024
 HEAD_TIMEOUT_SECONDS = 30
 IDLE_TIMEOUT_SECONDS = 120  # a kept-alive visitor connection may wait this long for its next request
-UPSTREAM_IDLE_SECONDS = 30  # an upstream connection idle for longer is replaced (Home Assistant closes idle ones)
+UPSTREAM_IDLE_SECONDS = 60  # an idle upstream connection is replaced after this (Home Assistant closes them at 75 s)
+POOL_MAX = 16  # idle upstream connections kept ready for any visitor
 CONNECT_TIMEOUT_SECONDS = 10
 CHUNK_BYTES = 64 * 1024
 START_TIMEOUT_SECONDS = 5
@@ -277,15 +278,17 @@ class _Retry(Exception):
 
 @dataclass(slots=True)
 class _Link:
-    """One upstream connection, reused for the visitor connection's next requests."""
+    """One upstream connection, kept in the pool between requests (any visitor may take it)."""
 
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
     used: float
+    upstream: Upstream
 
-    def usable(self) -> bool:
+    def usable(self, upstream: Upstream) -> bool:
         return (
-            not self.reader.at_eof()
+            self.upstream is upstream
+            and not self.reader.at_eof()
             and not self.writer.is_closing()
             and time.monotonic() - self.used < UPSTREAM_IDLE_SECONDS
         )
@@ -313,6 +316,7 @@ class GeoFilter:
         self._stop: asyncio.Event | None = None
         self._ready = threading.Event()
         self._error: OSError | None = None
+        self._pool: list[_Link] = []  # idle upstream connections (event-loop thread only)
 
     # -- Settings (any thread) ---------------------------------------------------------
     def set_rules(self, allow: Iterable[str], block: Iterable[str]) -> None:
@@ -406,6 +410,8 @@ class GeoFilter:
         self._ready.set()
         await self._stop.wait()
         server.close()  # no wait_closed(): open WebSockets must not hold shutdown up
+        while self._pool:
+            self._pool.pop().writer.close()
 
     # -- Requests ----------------------------------------------------------------------
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -421,34 +427,28 @@ class GeoFilter:
                 await writer.wait_closed()
 
     async def _serve_one(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        link: _Link | None = None
         timeout = HEAD_TIMEOUT_SECONDS
-        try:
-            while True:
-                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
-                timeout = IDLE_TIMEOUT_SECONDS
-                request = parse_head(head[:-4])
-                if request is None or request.bad:
-                    writer.write(_reply("400 Bad Request", "Bad request"))
-                    await writer.drain()
-                    return
-                allow, block = self._rules
-                if not allowed(request.country, allow, block):
-                    with self._lock:
-                        self._blocked += 1
-                        self._last_country = request.country or "?"
-                    if request.agent == reach.USER_AGENT and request.path == "/api/":
-                        writer.write(_reply("401 Unauthorized", "Country filter active"))
-                    else:
-                        writer.write(_reply("403 Forbidden", "Access from your country is not allowed"))
-                    await writer.drain()
-                    return
-                keep, link = await self._proxy(request, reader, writer, link)
-                if not keep:
-                    return
-        finally:
-            if link is not None:
-                await link.close()
+        while True:
+            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout)
+            timeout = IDLE_TIMEOUT_SECONDS
+            request = parse_head(head[:-4])
+            if request is None or request.bad:
+                writer.write(_reply("400 Bad Request", "Bad request"))
+                await writer.drain()
+                return
+            allow, block = self._rules
+            if not allowed(request.country, allow, block):
+                with self._lock:
+                    self._blocked += 1
+                    self._last_country = request.country or "?"
+                if request.agent == reach.USER_AGENT and request.path == "/api/":
+                    writer.write(_reply("401 Unauthorized", "Country filter active"))
+                else:
+                    writer.write(_reply("403 Forbidden", "Access from your country is not allowed"))
+                await writer.drain()
+                return
+            if not await self._proxy(request, reader, writer):
+                return
 
     async def _connect(self, upstream: Upstream) -> _Link:
         up_reader, up_writer = await asyncio.wait_for(
@@ -461,31 +461,39 @@ class GeoFilter:
             ),
             CONNECT_TIMEOUT_SECONDS,
         )
-        return _Link(up_reader, up_writer, time.monotonic())
+        return _Link(up_reader, up_writer, time.monotonic(), upstream)
 
-    async def _proxy(
-        self,
-        request: Request,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-        link: _Link | None,
-    ) -> tuple[bool, _Link | None]:
-        """Pass one allowed request on; ``(keep the visitor connection, the upstream connection to reuse)``."""
+    def _take(self, upstream: Upstream) -> _Link | None:
+        """The most recently used idle upstream connection that is still good (stale ones are closed)."""
+
+        while self._pool:
+            link = self._pool.pop()
+            if link.usable(upstream):
+                return link
+            link.writer.close()
+        return None
+
+    def _give_back(self, link: _Link) -> None:
+        link.used = time.monotonic()
+        if len(self._pool) >= POOL_MAX:
+            self._pool.pop(0).writer.close()  # the longest idle one makes room
+        self._pool.append(link)
+
+    async def _proxy(self, request: Request, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bool:
+        """Pass one allowed request on; True when the visitor connection can carry another."""
 
         upstream = self._upstream
         if upstream is None:
             writer.write(_reply("502 Bad Gateway", "Home Assistant is not reachable"))
             await writer.drain()
-            return False, link
+            return False
         if request.expect:
             writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
             await writer.drain()
         has_body = request.chunked or bool(request.content_length)
-        reused = link is not None and link.usable()
-        if link is not None and not reused:
-            await link.close()
-            link = None
         for attempt in (0, 1):
+            link = None if attempt else self._take(upstream)
+            reused = link is not None
             if link is None:
                 try:
                     link = await self._connect(upstream)
@@ -493,19 +501,23 @@ class GeoFilter:
                     _LOGGER.debug("Country filter: upstream %s:%d failed: %s", upstream.host, upstream.port, err)
                     writer.write(_reply("502 Bad Gateway", "Home Assistant is not reachable"))
                     await writer.drain()
-                    return False, None
+                    return False
             try:
                 keep = await self._relay(
                     request, reader, writer, link, retryable=reused and not has_body and not attempt
                 )
             except _Retry:
-                await link.close()
-                link = None
-                reused = False
+                link.writer.close()  # the pooled connection was closed under us: try once on a new one
                 continue
-            link.used = time.monotonic()
-            return keep, link if keep else None
-        return False, None  # unreachable: the second attempt is never retryable
+            except BaseException:
+                link.writer.close()
+                raise
+            if keep:
+                self._give_back(link)
+            else:
+                link.writer.close()
+            return keep
+        return False  # unreachable: the second attempt is never retryable
 
     async def _relay(
         self,
