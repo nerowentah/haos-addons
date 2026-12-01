@@ -49,6 +49,17 @@ class DatabaseTest(unittest.TestCase):
         self.assertNotIn("old-a", keys)
         self.assertIn("old-b", keys)  # its URLs keep it
 
+    def test_purged_presets_go_with_their_product_urls(self) -> None:
+        self.db.seed_vendors(
+            [db_mod.VendorSpec("gone", "Gone", "SG", "productpage", "https://gone.example", preset=True)]
+        )
+        gone = next(v for v in self.db.vendors() if v.key == "gone")
+        offer = self.db.add_offer(gone.id, "https://gone.example/p/1")
+        self.db.purge_vendors(["gone", "fairprice-not-this"])
+        self.assertNotIn("gone", {v.key for v in self.db.vendors()})
+        self.assertIsNone(self.db.offer(offer))
+        self.assertIn("fairprice", {v.key for v in self.db.vendors()})
+
     def test_presets_cannot_be_deleted_custom_vendors_can(self) -> None:
         with self.assertRaises(db_mod.DatabaseError):
             self.db.delete_vendor(self.vendors["fairprice"].id)

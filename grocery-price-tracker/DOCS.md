@@ -61,7 +61,6 @@ Every section has the same layout: one wide card with its buttons in the header,
 | Village Grocer (Bites) | Shopify `search/suggest.json`, then the product `.js` | yes |
 | Jaya Grocer | Shopify `search/suggest.json`, then the product `.js` | yes |
 | Cold Storage | Next.js page data of its search and product pages | yes |
-| Sheng Siong | The site's own Meteor DDP methods | yes |
 | Venus Beauty | Magento price boxes on its search and product pages | yes |
 | FairPrice | schema.org JSON-LD on product pages | add by URL. Its site search is disallowed by robots.txt. |
 | Lotus's | Product page data | add by URL. Its `/api/` is disallowed by robots.txt. |

@@ -7,8 +7,8 @@ Compare **grocery prices across Malaysian and Singapore supermarkets** and see t
 
 ## Features
 
-- **Nine vendors built in:** Lotus's, Village Grocer, Jaya Grocer and AEON (myAEON2go) in Malaysia, and FairPrice, Cold Storage, Sheng Siong, The Meat Club and Venus Beauty in Singapore (AEON cannot be read automatically; enter its prices by hand). You can add any other shop with a product page URL.
-- **APIs and structured data, not page layouts.** The app reads Shopify's JSON, the Sheng Siong app API, schema.org JSON-LD and Next.js page data, so a redesign rarely breaks it.
+- **Nine vendors built in:** Lotus's, Village Grocer, Jaya Grocer and AEON (myAEON2go) in Malaysia, and FairPrice, Cold Storage, The Meat Club and Venus Beauty in Singapore (AEON cannot be read automatically; enter its prices by hand). You can add any other shop with a product page URL.
+- **APIs and structured data, not page layouts.** The app reads Shopify's JSON, schema.org JSON-LD and Next.js page data, so a redesign rarely breaks it.
 - **A spreadsheet-like price comparison on its own page:** sort by any column, switch stores with a dropdown, search, and see what is cheapest to buy at each store.
 - **Cheapest to buy:** the cheapest vendor for each item, a cheapest split across stores, and the best single store with what it is missing. Prices are compared per pack size (unit price), per currency, and across both countries with the daily exchange rate.
 - **Tracking list, product URLs and home inventory** in one panel, each with add, edit and delete. A product URL shows whether it is still valid and when its price last changed. An inventory row that runs low adds its item to the shopping list.

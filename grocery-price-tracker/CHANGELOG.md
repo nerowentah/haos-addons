@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- **Sheng Siong is removed.** Its site answers automated clients with Imperva bot protection, which this app does not try to get past. The store, its product URLs and their price history are deleted on start, and the websocket client it needed is gone from the image.
+- Unfilled price-comparison cells are not failures: a cell shows N/A when that store has no product URL for the item (add one, or search the store). AEON and Lotus's cannot be read automatically; enter their prices by hand.
+
 ## 0.7.0
 
 - **Home inventory upgrade**, after the best-rated self-hosted tools (Grocy for consumables, Homebox for places): **Bought** and **Use** take a quantity (Bought also takes the best-before date; the earlier date is kept when stock already expires sooner), an optional **barcode** per row that the search box finds (a USB scanner types into it), a **Place** dropdown, sortable columns, a **To buy** column (what is missing to reach the minimum), a **Worth** column and a **Stock value** figure at the cheapest current prices, and a **Stock journal** of what was bought, used or corrected. The database moves to schema 5 on start (adds the barcode column and the journal).
