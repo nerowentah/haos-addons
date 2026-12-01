@@ -83,8 +83,9 @@ class PanelTest(unittest.TestCase):
                 "Vendors & sources",
             ],
         )
-        pages = {p["id"] for p in model["pages"]}  # type: ignore[attr-defined,index]
-        self.assertEqual({s["page"] for s in sections}, pages)
+        pages = model["pages"]
+        assert isinstance(pages, list)
+        self.assertEqual({s["page"] for s in sections}, {p["id"] for p in pages})
 
     def test_every_action_in_the_page_is_handled(self) -> None:
         self.act("item.add", name="Milk", to_buy_qty="2", target_price="")
@@ -284,18 +285,19 @@ class PanelTest(unittest.TestCase):
             self.db.record_check(
                 offer, status="ok", reason="", valid=True, next_check=NOW.isoformat(), price=price, currency="MYR"
             )
-        state = self.state()
-        picks = next(s for s in state["sections"] if s["title"] == "Cheapest to buy at each store")  # type: ignore[attr-defined,index]
+        sections = self.state()["sections"]
+        assert isinstance(sections, list)
+        picks = next(s for s in sections if s["title"] == "Cheapest to buy at each store")
         card = next(d for d in walk(picks) if d.get("id") == "store-picks")
-        table = card["table"]
+        table = json.loads(json.dumps(card["table"]))
         self.assertEqual(table["row_filter"], "Store")
         rows = table["rows"]
         self.assertEqual([r["group"] for r in rows], ["Jaya Grocer", "Jaya Grocer"])  # Village Grocer wins nothing
         milk_row = next(r for r in rows if r["cells"]["item"]["text"] == "Fresh milk")
         self.assertEqual(milk_row["cells"]["price"]["text"], "RM 7.49")
         self.assertIn("Village Grocer", milk_row["cells"]["next"]["sub"])
-        matrix = next(s for s in state["sections"] if s["title"] == "Price comparison")  # type: ignore[attr-defined,index]
-        grid = next(d for d in walk(matrix) if d.get("id") == "items")["table"]
+        matrix = next(s for s in sections if s["title"] == "Price comparison")
+        grid = json.loads(json.dumps(next(d for d in walk(matrix) if d.get("id") == "items")["table"]))
         self.assertEqual((grid["sortable"], grid["column_filter"]), (True, "Store"))
         self.assertIn("Jaya Grocer", {c["group"] for c in grid["columns"]})
 
