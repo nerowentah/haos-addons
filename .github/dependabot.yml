@@ -38,6 +38,7 @@ updates:
       - "/grocery-price-tracker"
       - "/lg-webos-devmode-mgmt"
       - "/mobile-device-manager"
+      - "/network-firewall-manager"
       - "/ranhill-saj-bill-checker"
       - "/ssl-cert-manager"
       - "/storage-optimizer"

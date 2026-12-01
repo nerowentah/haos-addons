@@ -9,6 +9,7 @@ Home Assistant OS apps (formerly called add-ons) covering:
 - a Cloudflare Tunnel connector
 - a TLS certificate manager (Let's Encrypt, Cloudflare Origin CA, your own CA)
 - a storage optimizer (where the disk space went, and a safe clean-up)
+- a network firewall manager (open ports, connections, services, outbound destinations, opt-in blocking)
 
 ## Add this repository
 
@@ -33,6 +34,8 @@ https://github.com/nerowentah/haos-addons
 | <img src="ssl-cert-manager/icon.png" width="32" alt=""> | [SSL Cert Manager](ssl-cert-manager/) | 0.1.10 | aarch64, amd64 | Gets, imports and renews TLS certificates (Let's Encrypt and Cloudflare Origin via your Cloudflare account, your own certificates and CA), publishes them to `/ssl`, adds an optional HTTPS proxy for secure local access and lets Cloudflare Tunnel check Home Assistant's certificate. |
 | <img src="storage-optimizer/icon.png" width="32" alt=""> | [HA Storage Optimizer](storage-optimizer/) | 0.1.4 | aarch64, amd64 | Shows where the disk space went (per area, app and folder, with a 30-day chart of free space) and frees it safely: recorder purge and repack, old local backups, and Home Assistant's log and cache files. Nothing is cleaned automatically unless you switch it on. |
 | <img src="grocery-price-tracker/icon.png" width="32" alt=""> | [Grocery Price Tracker](grocery-price-tracker/) | 0.5.0 | aarch64, amd64 | Compares grocery prices across Lotus's, Village Grocer, Jaya Grocer, AEON, FairPrice, Cold Storage, Sheng Siong, Venus Beauty and KPDN PriceCatcher, and shows the cheapest store to buy from, in RM and S$ with a daily exchange rate. A tracking list, product URLs with validity checks and a home inventory, all with add, edit and delete, kept in a local SQLite database. |
+
+| <img src="network-firewall-manager/icon.png" width="32" alt=""> | [Network Firewall Manager](network-firewall-manager/) | 0.1.0 | aarch64, amd64 | Lists the ports the Home Assistant OS host listens on, the open connections, the services that own them and every outbound destination. Optionally blocks a port or an outbound address, with an automatic rollback so a mistake cannot lock you out. Look-only unless you switch rule enforcement on. |
 
 **Planned:** TM Unifi Bill Checker.
 
@@ -68,6 +71,7 @@ cloudflare-tunnel/
 ssl-cert-manager/
 storage-optimizer/
 grocery-price-tracker/
+network-firewall-manager/
 shared/app/                the modules every app ships a copy of (panel, store, Supervisor client,
                            safe file/HTTP helpers); shared/tests/ tests them
 tools/sync_shared.py       copies shared/app/ into the apps (--check: fail when a copy differs)
@@ -106,6 +110,7 @@ python -m unittest discover -s cloudflare-tunnel/tests
 python -m unittest discover -s ssl-cert-manager/tests        # needs cryptography
 python -m unittest discover -s storage-optimizer/tests
 python -m unittest discover -s grocery-price-tracker/tests    # needs websocket-client
+python -m unittest discover -s network-firewall-manager/tests
 ```
 
 **s6 layout:** keep the service in `rootfs/etc/s6-overlay/s6-rc.d/<app>/` and register it with an empty file at `rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/<app>`. Never create `s6-rc.d/user`; s6-overlay warns about it at startup.

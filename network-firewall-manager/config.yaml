@@ -1,0 +1,41 @@
+name: "Network Firewall Manager"
+version: "0.1.0"
+slug: "network_firewall_manager"
+description: >-
+  See which ports your Home Assistant OS host listens on, which connections
+  are open, which services own them and where they connect to on the internet.
+  Optionally block a port or an outbound destination, with an automatic
+  rollback so a mistake cannot lock you out. Nothing is blocked unless you
+  switch rule enforcement on.
+url: "https://github.com/nerowentah/haos-addons/tree/main/network-firewall-manager"
+image: "ghcr.io/nerowentah/network-firewall-manager"
+arch:
+  - aarch64
+  - amd64
+init: false
+ingress: true
+panel_icon: mdi:shield-lock
+panel_title: Network Firewall
+homeassistant_api: true
+hassio_api: true
+host_network: true
+host_pid: true
+privileged:
+  - NET_ADMIN
+options:
+  enforce_rules: false
+  refresh_seconds: 5
+  rollback_seconds: 120
+  resolve_dns: false
+  notify_on_new_destination: false
+  protected_ports: []
+  log_level: info
+schema:
+  enforce_rules: bool
+  refresh_seconds: int(2,60)
+  rollback_seconds: int(30,600)
+  resolve_dns: bool
+  notify_on_new_destination: bool
+  protected_ports:
+    - port
+  log_level: list(trace|debug|info|notice|warning|error|fatal)?

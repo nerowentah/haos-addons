@@ -1,0 +1,22 @@
+configuration:
+  log_level:
+    name: Log level
+    description: How much the app writes to its log - trace, debug, info (default), notice, warning, error or fatal. Applies without a restart.
+  enforce_rules:
+    name: Enforce firewall rules
+    description: Off by default. While off, the app only looks (it never changes the firewall). Switch on to let the panel block ports and outbound destinations. New rules undo themselves unless you confirm them in time.
+  refresh_seconds:
+    name: Refresh interval (seconds)
+    description: How often the open ports and connections are read (2-60).
+  rollback_seconds:
+    name: Rollback timer (seconds)
+    description: A new rule is removed again after this long unless you press Confirm in the panel (30-600). Protects you from locking yourself out.
+  resolve_dns:
+    name: Look up host names
+    description: Show the host name of outbound destinations (reverse DNS). Off by default because it sends the addresses to your DNS server.
+  notify_on_new_destination:
+    name: Notify on new internet destinations
+    description: Send a notification when something connects to an internet address it has not used before.
+  protected_ports:
+    name: Extra protected ports
+    description: Ports the app refuses to block, on top of the built-in ones (22, 53, 80, 443, 8123, 22222).
