@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- **The country filter no longer slows Home Assistant down.** It used to open a new connection to Home Assistant (with a full TLS handshake) for every single request, which made the mobile app and the web UI feel sluggish. It now keeps connections alive and reuses one upstream connection per visitor connection, while still checking every request's own country. Bodies, chunked responses, `HEAD`/`304`, `Expect: 100-continue` and WebSockets are passed through as before; a request with conflicting `Content-Length`/`Transfer-Encoding` is refused with 400.
+
 ## 0.5.1
 
 - **A country edit can no longer leave the panel saying the tunnel token was rejected.** cloudflared's "invalid tunnel secret" line is only treated as a rejected token while the connector has not connected yet; after a connection registers, it is a passing server message and the flag clears.
