@@ -351,6 +351,16 @@ class ViewModelHelpersTest(unittest.TestCase):
         self.assertEqual(model["rows"][0]["search"], "Milk Example store")  # type: ignore[index]
         self.assertEqual(webui.table([], [])["search"], "")
 
+    def test_a_table_can_be_sorted_and_filtered_like_a_spreadsheet(self) -> None:
+        col = webui.column("s0", "Example store", group="Example store")
+        row = webui.table_row("1", {"s0": "RM 1"}, group="Example store")
+        model = webui.table([col], [row], sortable=True, column_filter="Store", row_filter="Store")
+        self.assertEqual((model["sortable"], model["column_filter"], model["row_filter"]), (True, "Store", "Store"))
+        self.assertEqual((col["group"], row["group"]), ("Example store", "Example store"))
+        plain = webui.table([], [])
+        self.assertEqual((plain["sortable"], plain["column_filter"], plain["row_filter"]), (False, "", ""))
+        self.assertEqual(webui.column("a", "A")["group"], "")
+
     def test_tables_wrap_plain_cells_and_refuse_unsafe_links(self) -> None:
         row = webui.table_row("1", {"name": "Milk", "price": webui.cell("RM 1", tone="ok")})
         self.assertEqual(row["cells"], {"name": webui.cell("Milk"), "price": webui.cell("RM 1", tone="ok")})

@@ -24,7 +24,6 @@ import redact
 from checker import Checker
 from config import Config, ConfigError, apply_log_level, load_config, load_options
 from db import Database, DatabaseError
-from pricecatcher import PriceCatcher, PriceCatcherError
 from store import Store
 from structured import ProductData
 from supervisor import (
@@ -63,7 +62,6 @@ NOTIFICATION_ID = "grocery_price_tracker"
 JOB_ERRORS = (
     net.NetError,
     fx.FxError,
-    PriceCatcherError,
     DatabaseError,
     VendorError,
     SupervisorError,
@@ -111,7 +109,6 @@ class App:
             notify_drop=self.notify_drop,
             clock=clock,
         )
-        self.pricecatcher = PriceCatcher(db, self.client, today=lambda: self.clock().astimezone().date())
         self.discovered: list[str] = []
         self.lock = threading.RLock()
         self.options_lock = threading.Lock()
@@ -266,22 +263,9 @@ class App:
         self.db.finish_run(run, ok=not bad, checked=len(health), errors=len(bad), message=message)
         self.store.data["validity_day"] = self.clock().astimezone().date().isoformat()
         self.store.dirty = True
-        return message
-
-    def job_pricecatcher(self) -> str:
-        run = self.db.start_run("pricecatcher")
-        try:
-            result = self.pricecatcher.sync()
-        except PriceCatcherError as err:
-            self.db.finish_run(run, ok=False, message=str(err))
-            self.notify_failure("PriceCatcher import failed", str(err))
-            raise
-        self.db.finish_run(run, ok=True, checked=result.rows, message=result.message)
-        self.store.data["pricecatcher_day"] = self.clock().astimezone().date().isoformat()
-        self.store.dirty = True
         cutoff = (self.clock() - dt.timedelta(days=self.config.history_days)).date().isoformat()
         self.db.prune_history(cutoff)
-        return result.message
+        return message
 
     def job_fx(self) -> str:
         run = self.db.start_run("fx")
@@ -371,9 +355,6 @@ class App:
         if self._daily_due("validity_day", self.config.validity_check_hour):
             self.store.data["validity_day"] = self.clock().astimezone().date().isoformat()
             self._try_enqueue("Validity check", self.job_validity)
-        if self.config.pricecatcher and self._daily_due("pricecatcher_day", self.config.pricecatcher_hour):
-            self.store.data["pricecatcher_day"] = self.clock().astimezone().date().isoformat()
-            self._try_enqueue("PriceCatcher import", self.job_pricecatcher)
         if self.config.fx and self._daily_due("fx_day", 0 if self.db.latest_rate() is None else self.config.fx_hour):
             self.store.data["fx_day"] = self.clock().astimezone().date().isoformat()
             self._try_enqueue("Exchange rate", self.job_fx)

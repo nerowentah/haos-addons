@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.12
+
+- Shared panel update: tables can have tabs, sortable headings and dropdown filters (used by Grocery Price Tracker).
+
 ## 0.3.11
 
 - **Shared panel update:** tables can have a search box, and a long address in a message now wraps instead of running past the card on a phone. Nothing else changes in this app's panel.

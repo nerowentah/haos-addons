@@ -816,6 +816,85 @@ details.toggles > summary:focus-visible {
   color: var(--text2);
 }
 
+.table-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 4px 0 8px;
+}
+
+.table-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text2);
+}
+
+.table-filter-select {
+  min-width: 160px;
+  padding: 7px 10px;
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
+
+.table th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.table th.sortable:hover,
+.table th.sorted {
+  color: var(--primary);
+}
+
+.sort-arrow {
+  display: inline-block;
+  min-width: 1em;
+  margin-left: 4px;
+  font-size: 10px;
+}
+
+.table th[hidden],
+.table td[hidden] {
+  display: none;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text2);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--text);
+}
+
+.tab.active {
+  border-bottom-color: var(--primary);
+  color: var(--primary);
+}
+
 .table-search-clear[hidden],
 .table-search-none[hidden],
 .table tr[hidden] {

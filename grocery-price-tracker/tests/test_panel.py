@@ -67,13 +67,24 @@ class PanelTest(unittest.TestCase):
         return model
 
     def test_an_empty_database_renders_every_section(self) -> None:
-        sections = self.state()["sections"]
+        model = self.state()
+        sections = model["sections"]
         assert isinstance(sections, list)
         titles = [s["title"] for s in sections]
         self.assertEqual(
             titles,
-            ["Overview", "Price comparison", "Cheapest to buy", "Product URLs", "Home inventory", "Vendors & sources"],
+            [
+                "Price comparison",
+                "Cheapest to buy at each store",
+                "Overview",
+                "Cheapest to buy",
+                "Product URLs",
+                "Home inventory",
+                "Vendors & sources",
+            ],
         )
+        pages = {p["id"] for p in model["pages"]}  # type: ignore[attr-defined,index]
+        self.assertEqual({s["page"] for s in sections}, pages)
 
     def test_every_action_in_the_page_is_handled(self) -> None:
         self.act("item.add", name="Milk", to_buy_qty="2", target_price="")
@@ -262,6 +273,31 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(cells["price"]["text"], "RM 7.49")
         overview = next(s for s in sections if s["title"] == "Overview")
         self.assertFalse(any(d.get("id") == "search" for d in walk(overview)))
+
+    def test_each_store_lists_the_items_it_sells_cheapest(self) -> None:
+        milk = self.db.add_item("Fresh milk", size="1L")
+        eggs = self.db.add_item("Eggs", size="10")
+        vendors = {v.key: v for v in self.db.vendors()}
+        prices = (("jaya-grocer", milk, 7.49), ("village-grocer", milk, 8.20), ("jaya-grocer", eggs, 5.0))
+        for key, item, price in prices:
+            offer = self.db.add_offer(vendors[key].id, f"https://{key}.example/p/{item}", item_id=item)
+            self.db.record_check(
+                offer, status="ok", reason="", valid=True, next_check=NOW.isoformat(), price=price, currency="MYR"
+            )
+        state = self.state()
+        picks = next(s for s in state["sections"] if s["title"] == "Cheapest to buy at each store")  # type: ignore[attr-defined,index]
+        card = next(d for d in walk(picks) if d.get("id") == "store-picks")
+        table = card["table"]
+        self.assertEqual(table["row_filter"], "Store")
+        rows = table["rows"]
+        self.assertEqual([r["group"] for r in rows], ["Jaya Grocer", "Jaya Grocer"])  # Village Grocer wins nothing
+        milk_row = next(r for r in rows if r["cells"]["item"]["text"] == "Fresh milk")
+        self.assertEqual(milk_row["cells"]["price"]["text"], "RM 7.49")
+        self.assertIn("Village Grocer", milk_row["cells"]["next"]["sub"])
+        matrix = next(s for s in state["sections"] if s["title"] == "Price comparison")  # type: ignore[attr-defined,index]
+        grid = next(d for d in walk(matrix) if d.get("id") == "items")["table"]
+        self.assertEqual((grid["sortable"], grid["column_filter"]), (True, "Store"))
+        self.assertIn("Jaya Grocer", {c["group"] for c in grid["columns"]})
 
     def test_the_matrix_has_a_search_box_that_matches_items_and_stores(self) -> None:
         item = self.db.add_item("Fresh milk", brand="Example", size="1L", category="Dairy")

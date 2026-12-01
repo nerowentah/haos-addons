@@ -161,7 +161,7 @@ class CompareTest(unittest.TestCase):
 
     def build(self) -> list[compare.ItemPrices]:
         return compare.build(
-            self.db.items(), self.db.offers(), self.db.vendors(), self.db.inventory(), {}, parse_days=7, now=NOW
+            self.db.items(), self.db.offers(), self.db.vendors(), self.db.inventory(), parse_days=7, now=NOW
         )
 
     def test_cheapest_per_currency(self) -> None:

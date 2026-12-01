@@ -901,8 +901,13 @@ def clean_options(rows: Sequence[object]) -> list[dict[str, str]]:
 CELL_FILLS = ("best", "good", "bad")
 
 
-def column(key: str, label: str, *, align: str = "left", sticky: bool = False, fill: str = "") -> dict[str, object]:
+def column(  # noqa: PLR0913 - view-model fields
+    key: str, label: str, *, align: str = "left", sticky: bool = False, fill: str = "", group: str = ""
+) -> dict[str, object]:
     """A table column (``align``: left | right | center).
+
+    ``group`` names what the column belongs to (a store): with the table's ``column_filter`` dropdown, picking a
+    group shows only that group's columns (and the columns that have no group).
 
     ``sticky`` columns stay in place while the rest of a wide table scrolls sideways (put them first);
     ``fill="best"`` paints the whole column, header included, as the highlighted one (a price matrix's
@@ -915,6 +920,7 @@ def column(key: str, label: str, *, align: str = "left", sticky: bool = False, f
         "align": align if align in {"left", "right", "center"} else "left",
         "sticky": sticky,
         "fill": fill if fill in CELL_FILLS else "",
+        "group": group[:60],
     }
 
 
@@ -949,17 +955,19 @@ def cell(  # noqa: PLR0913 - view-model fields
     }
 
 
-def table_row(
+def table_row(  # noqa: PLR0913 - view-model fields
     row_id: str,
     cells: Mapping[str, object],
     *,
     actions: Sequence[Mapping[str, object]] = (),
     tone: str = "",
     search: str = "",
+    group: str = "",
 ) -> dict[str, object]:
     """A table row: ``cells`` maps column keys to text or :func:`cell`; ``actions`` are :func:`action` buttons.
 
-    ``search`` is the text a table's search box matches this row on (default: the row's visible text).
+    ``search`` is the text a table's search box matches this row on (default: the row's visible text);
+    ``group`` is what the table's ``row_filter`` dropdown filters on (a store).
     """
 
     return {
@@ -968,6 +976,7 @@ def table_row(
         "actions": [dict(item) for item in actions],
         "tone": tone,
         "search": search[:500],
+        "group": group[:60],
     }
 
 
@@ -980,12 +989,20 @@ def table(  # noqa: PLR0913 - view-model fields
     note: str = "",
     search: str = "",
     search_action: str = "",
+    sortable: bool = False,
+    column_filter: str = "",
+    row_filter: str = "",
 ) -> dict[str, object]:
     """A table for a card's ``table``: scrolls sideways on narrow screens, ``empty`` shows when there are no rows,
     ``note`` is a small line under it (such as when the figures were last updated).
 
     ``search`` (its placeholder text) adds a box that filters the rows as you type, in the browser; with
     ``search_action``, Enter (or the button shown when nothing matches) runs that action with ``{"q": text}``.
+
+    A spreadsheet-like table: ``sortable`` makes the headers sort the rows (click again to reverse; numbers sort as
+    numbers, empty cells last), ``column_filter`` (the dropdown's label) lists the columns' ``group`` values and
+    shows only the chosen group's columns, ``row_filter`` lists the rows' ``group`` values and shows only the chosen
+    group's rows. All of it happens in the browser.
     """
 
     return {
@@ -996,4 +1013,7 @@ def table(  # noqa: PLR0913 - view-model fields
         "note": note,
         "search": search,
         "search_action": search_action,
+        "sortable": sortable,
+        "column_filter": column_filter[:40],
+        "row_filter": row_filter[:40],
     }

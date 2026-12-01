@@ -61,8 +61,6 @@ class Config:
     postcode_sg: str = ""
     price_parse_days: int = 7
     validity_check_hour: int = 4
-    pricecatcher: bool = True
-    pricecatcher_hour: int = 13
     history_days: int = 180
     db_location: DbLocation = "data"
     fx: bool = True
@@ -146,8 +144,6 @@ def load_config(raw: dict[str, object]) -> Config:
         postcode_sg=_postcode(raw, "postcode_sg", POSTCODE_SG, 6),
         price_parse_days=_whole(raw, "price_parse_days", 7, 1, 30),
         validity_check_hour=_whole(raw, "validity_check_hour", 4, 0, 23),
-        pricecatcher=_switch(raw, "pricecatcher", True),
-        pricecatcher_hour=_whole(raw, "pricecatcher_hour", 13, 0, 23),
         history_days=_whole(raw, "history_days", 180, 30, 730),
         db_location=_location(raw),
         fx=_switch(raw, "fx", True),
