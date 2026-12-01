@@ -13,6 +13,11 @@ import ha_proxy
 import supervisor
 
 NET = "172.30.33.0/24"
+ALL = [NET, *ha_proxy.CLOUDFLARE_NETWORKS]  # the app network, then Cloudflare's
+
+
+def items(indent: str, nl: str = "\n") -> str:
+    return "".join(f"{indent}- {x}{nl}" for x in ALL)
 
 
 class EnsureTest(unittest.TestCase):
@@ -26,14 +31,14 @@ class EnsureTest(unittest.TestCase):
         self.assertEqual(status, ha_proxy.STATUS_ADDED)
         assert new is not None
         self.assertTrue(new.startswith("default_config:\n\nautomation: !include automations.yaml\n\n# Added by"))
-        self.assertTrue(new.endswith(f"http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - {NET}\n"))
+        self.assertTrue(new.endswith("http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    ")))
 
     def test_a_file_without_a_final_newline_and_crlf_line_ends(self) -> None:
         new, _status = self.check("default_config:\r\nhomeassistant:\r\n  name: Home")
         assert new is not None
         self.assertIn("  name: Home\r\n\r\n# Added by", new)
         self.assertNotIn("\n\n# Added", new.replace("\r\n", "~"))  # only CRLF line ends were added
-        self.assertTrue(new.endswith(f"    - {NET}\r\n"))
+        self.assertTrue(new.endswith(items("    ", "\r\n")))
 
     def test_an_http_block_without_the_keys_gets_them_at_its_indent(self) -> None:
         text = "http:\n    server_port: 8123\n    ip_ban_enabled: true\nlogger:\n  default: info\n"
@@ -41,27 +46,33 @@ class EnsureTest(unittest.TestCase):
         self.assertEqual(status, ha_proxy.STATUS_ADDED)
         self.assertEqual(
             new,
-            "http:\n    use_x_forwarded_for: true\n    trusted_proxies:\n      - 172.30.33.0/24\n"
-            "    server_port: 8123\n    ip_ban_enabled: true\nlogger:\n  default: info\n",
+            "http:\n    use_x_forwarded_for: true\n    trusted_proxies:\n"
+            + items("      ")
+            + "    server_port: 8123\n    ip_ban_enabled: true\nlogger:\n  default: info\n",
         )
 
     def test_an_existing_proxy_list_gets_our_network_appended(self) -> None:
         text = "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 192.168.1.10  # nginx\n    - '10.0.0.0/8'\n  server_port: 8123\n"
         new, status = self.check(text)
         self.assertEqual(status, ha_proxy.STATUS_ADDED)
-        self.assertIn("    - '10.0.0.0/8'\n    - 172.30.33.0/24\n  server_port: 8123\n", new or "")
+        self.assertIn("    - '10.0.0.0/8'\n" + items("    ") + "  server_port: 8123\n", new or "")
 
     def test_only_the_missing_forwarded_key_is_added(self) -> None:
         new, status = self.check("http:\n  trusted_proxies:\n    - 172.30.33.0/24\n")
         self.assertEqual(status, ha_proxy.STATUS_ADDED)
-        self.assertEqual(new, "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n")
+        self.assertEqual(new, "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    "))
+
+    def test_cloudflare_networks_are_added_to_an_app_only_list(self) -> None:
+        new, status = self.check("http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n")
+        self.assertEqual(status, ha_proxy.STATUS_ADDED)
+        self.assertIn("    - 173.245.48.0/20\n", new or "")
+        self.assertEqual((new or "").count(NET), 1)  # not duplicated
 
     def test_already_trusted_is_left_alone(self) -> None:
         for text in (
-            "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 172.30.33.0/24\n",
-            "http:\n  use_x_forwarded_for: yes\n  trusted_proxies:\n  - 172.30.32.0/23\n",  # a wider net, list at key indent
-            "http:\n  use_x_forwarded_for: true\n  trusted_proxies: [127.0.0.1, 172.30.32.0/23]\n",
-            "http:\n  use_x_forwarded_for: true\n  trusted_proxies: 172.30.33.0/24\n",
+            "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    "),
+            "http:\n  use_x_forwarded_for: yes\n  trusted_proxies:\n" + items("  ").replace(NET, "172.30.32.0/23"),  # wider net
+            "http:\n  use_x_forwarded_for: true\n  trusted_proxies: [" + ", ".join(ALL) + "]\n",
         ):
             self.assertEqual(self.check(text), (None, ha_proxy.STATUS_PRESENT), text)
 
@@ -71,6 +82,7 @@ class EnsureTest(unittest.TestCase):
             "http: {server_port: 8123}\n",
             "http:\n  use_x_forwarded_for: false\n",
             "http:\n  use_x_forwarded_for: true\n  trusted_proxies: [10.0.0.1]\n",
+            "http:\n  use_x_forwarded_for: true\n  trusted_proxies: 172.30.33.0/24\n",  # inline, lacks Cloudflare's
             "http:\n\tserver_port: 8123\n",
         ):
             self.assertEqual(self.check(text), (None, ha_proxy.STATUS_MANUAL), text)
@@ -78,7 +90,7 @@ class EnsureTest(unittest.TestCase):
     def test_a_nested_http_key_is_not_the_top_level_block(self) -> None:
         new, status = self.check("sensor:\n  - platform: rest\n    http:\n      timeout: 5\n")
         self.assertEqual(status, ha_proxy.STATUS_ADDED)
-        self.assertTrue((new or "").endswith(f"http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - {NET}\n"))
+        self.assertTrue((new or "").endswith("http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n" + items("    ")))
 
     def test_network_for_the_app_address(self) -> None:
         self.assertEqual(ha_proxy.network_for("172.30.33.7"), "172.30.33.0/24")

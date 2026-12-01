@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **Cloudflare networks are trusted by default.** The `trusted_proxies` list the app adds to `configuration.yaml` now includes Cloudflare's published IPv4 and IPv6 ranges next to the app's own network. Ranges already trusted are not added twice; an inline list that lacks them is left alone and the panel shows the full snippet.
+
 ## 0.4.0
 
 - **Country restriction.** New options `geoip_allowed_countries` and `geoip_blocked_countries` (two-letter codes such as `MY`, `SG`). Visitors from other countries get HTTP 403 before anything reaches Home Assistant. The country is the `CF-IPCountry` header Cloudflare adds, so no database or extra token is needed. List changes apply without a restart; the panel shows how many requests were refused. Off by default.
