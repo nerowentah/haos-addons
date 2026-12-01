@@ -328,6 +328,20 @@ class RestartTest(unittest.TestCase):
         self.assertEqual(delays, [1.0, 2.0, 5.0, 10.0, 30.0, 60.0])
         d.stop()
 
+    def test_an_invalid_secret_line_after_connecting_is_not_a_rejected_token(self) -> None:
+        d = daemon(FakeSpawn(FakeProcess(b"INF Registered tunnel connection connIndex=0\n")), FakeClock())
+        d.start()
+        settled(d)
+        d._on_line("ERR Register tunnel error from server side error=Unauthorized: Invalid tunnel secret")
+        self.assertFalse(d._bad_token)
+
+    def test_a_connection_clears_an_earlier_bad_token_flag(self) -> None:
+        d = daemon(FakeSpawn(FakeProcess(b"")), FakeClock())
+        d._on_line("FTL Provided Tunnel token is not valid.")
+        self.assertTrue(d._bad_token)
+        d._on_line("INF Registered tunnel connection connIndex=0")
+        self.assertFalse(d._bad_token)
+
     def test_bad_token_is_retried_slowly(self) -> None:
         clock = FakeClock()
         spawn = FakeSpawn(

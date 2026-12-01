@@ -753,6 +753,18 @@ class AppTest(unittest.TestCase):
         with self.assertRaises(webui.PanelError):
             self.app.panel_action("geoip_blocked", webui.PanelArgs({"text": "Malaysia"}))
 
+    def test_a_country_edit_keeps_the_token_and_the_connector(self) -> None:
+        restarts = self.daemon.status.restarts
+        self.app.panel_action("geoip_allowed", webui.PanelArgs({"text": "MY"}))
+        self.assertEqual(self.sup.written[-1]["tunnel_token"], STORED["tunnel_token"])
+        self.assertEqual(self.daemon.status.restarts, restarts)
+        self.assertNotIn("restart", self.daemon.calls)
+
+    def test_a_country_edit_never_writes_back_an_empty_token(self) -> None:
+        self.sup.stored["tunnel_token"] = ""  # the Supervisor answers without the token
+        self.app.panel_action("geoip_allowed", webui.PanelArgs({"text": "MY"}))
+        self.assertEqual(self.sup.written[-1]["tunnel_token"], STORED["tunnel_token"])
+
     def test_token_mode_warns_that_the_route_is_yours_to_change(self) -> None:
         filtered = {**RESOLVED, "geoip_allowed_countries": ["MY"]}
         self.app.apply_config(copy.deepcopy(filtered), config.load_config(filtered))
