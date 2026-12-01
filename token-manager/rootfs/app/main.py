@@ -338,7 +338,7 @@ class App:
                 "_new",
             )
 
-    # -- Revoking and cleanup -------------------------------------------------------------
+    # -- Revoking tokens and the stale-session cleanup ------------------------------------
     def _token(self, key_id: str) -> Key:
         snapshot = self.snapshot
         for key in snapshot.keys if snapshot else ():
