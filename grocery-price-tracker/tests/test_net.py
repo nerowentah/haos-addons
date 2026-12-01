@@ -239,13 +239,6 @@ class AdapterTest(unittest.TestCase):
         health = vendors.ProductPageAdapter().probe(polite(transport), vendor("aeon", base="https://myaeon2go.com"))
         self.assertEqual(health.status, "blocked")
 
-    def test_manual_only_stores_are_reported_as_such_without_a_request(self) -> None:
-        transport = FakeTransport()
-        health = vendors.ProductPageAdapter().probe(polite(transport), vendor("mydin", base="https://mydin.my"))
-        self.assertEqual(health.status, "unchecked")
-        self.assertIn("by hand", health.reason)
-        self.assertEqual(transport.calls, [])
-
 
 if __name__ == "__main__":
     unittest.main()

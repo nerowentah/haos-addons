@@ -37,6 +37,18 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual((again.name, again.postcode, again.enabled), ("My Lotus's", "50000", False))
         self.assertEqual(len(self.db.vendors()), len(PRESETS))
 
+    def test_withdrawn_presets_go_unless_they_have_product_urls(self) -> None:
+        for key, name in (("old-a", "Old A"), ("old-b", "Old B")):
+            self.db.seed_vendors(
+                [db_mod.VendorSpec(key, name, "MY", "productpage", f"https://{key}.example", preset=True)]
+            )
+        old_b = next(v for v in self.db.vendors() if v.key == "old-b")
+        self.db.add_offer(old_b.id, "https://old-b.example/p/1")
+        self.db.retire_vendors(["old-a", "old-b", "lotuss-not-listed"])
+        keys = {v.key for v in self.db.vendors()}
+        self.assertNotIn("old-a", keys)
+        self.assertIn("old-b", keys)  # its URLs keep it
+
     def test_presets_cannot_be_deleted_custom_vendors_can(self) -> None:
         with self.assertRaises(db_mod.DatabaseError):
             self.db.delete_vendor(self.vendors["fairprice"].id)

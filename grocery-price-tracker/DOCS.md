@@ -66,7 +66,7 @@ Every section has the same layout: one wide card with its buttons in the header,
 | FairPrice | schema.org JSON-LD on product pages | add by URL. Its site search is disallowed by robots.txt. |
 | Lotus's | Product page data | add by URL. Its `/api/` is disallowed by robots.txt. |
 | AEON (myAEON2go) | Product page data | add by URL. See *Blocked* below. |
-| Mydin, Giant (Malaysia), Giant (Singapore) | None readable (script-rendered or promotions-only sites) | enter prices by hand with **Enter price** on a product URL |
+| The Meat Club | Shopify `search/suggest.json`, then the product `.js` | yes |
 | Your own vendor | Shopify JSON, or product page data (JSON-LD, Next.js, OpenGraph) | add by URL |
 
 Village Grocer and Jaya Grocer run one storefront per outlet, and each outlet has its own prices. Pick yours with **Edit** on the vendor. These sites resolve a postcode in the browser, so the app cannot choose the outlet from the postcode alone.

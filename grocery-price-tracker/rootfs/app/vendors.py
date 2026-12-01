@@ -1,4 +1,4 @@
-"""The vendors (11 presets plus the user's own) and how each one is read.
+"""The vendors (9 presets plus the user's own) and how each one is read.
 
 Every adapter prefers a JSON API or the page's structured data (see
 ``structured.py``) and goes through ``net.Polite`` (robots.txt, spacing,
@@ -11,15 +11,11 @@ budgets). What each preset uses was checked against the live sites:
   disallowed by robots.txt, so products are added by URL).
 * Lotus's: product pages by URL (``/api/`` is disallowed by robots.txt).
 * Sheng Siong: the site's own Meteor DDP methods over its websocket.
+* The Meat Club (SG): Shopify, like Village Grocer and Jaya Grocer.
 * Venus Beauty (SG, Magento): the price boxes of its search and product pages.
 * AEON (myAEON2go): product pages by URL; the site currently answers automated
   clients with a bot-protection wall (DataDome), which the panel reports as
   Blocked. The app does not try to get past it: enter the price by hand.
-* Mydin, Giant Malaysia and Giant Singapore (``MANUAL_ONLY``): checked against the live sites, none
-  serves prices a plain request can read (a script-rendered storefront, a promotions site and a
-  storefront that answers product pages with a 404 to automated clients). They are kept as stores so
-  their prices can be entered by hand next to the others; a vendor that starts publishing JSON-LD
-  can be moved out of ``MANUAL_ONLY``.
 """
 
 from __future__ import annotations
@@ -59,8 +55,6 @@ PRESETS: tuple[VendorSpec, ...] = (
         "jaya-grocer", "Jaya Grocer", "MY", "shopify", "https://www.jayagrocer.com", can_search=True, preset=True
     ),
     VendorSpec("aeon", "AEON (myAEON2go)", "MY", "productpage", "https://myaeon2go.com", preset=True),
-    VendorSpec("mydin", "Mydin", "MY", "productpage", "https://mydin.my", preset=True),
-    VendorSpec("giant-my", "Giant (Malaysia)", "MY", "productpage", "https://www.giant.com.my", preset=True),
     VendorSpec("fairprice", "FairPrice", "SG", "productpage", "https://www.fairprice.com.sg", preset=True),
     VendorSpec(
         "cold-storage", "Cold Storage", "SG", "productpage", "https://coldstorage.com.sg", can_search=True, preset=True
@@ -68,7 +62,9 @@ PRESETS: tuple[VendorSpec, ...] = (
     VendorSpec(
         "sheng-siong", "Sheng Siong", "SG", "shengsiong", "https://shengsiong.com.sg", can_search=True, preset=True
     ),
-    VendorSpec("giant-sg", "Giant (Singapore)", "SG", "productpage", "https://giant.sg", preset=True),
+    VendorSpec(
+        "meat-club", "The Meat Club", "SG", "shopify", "https://themeatclub.com.sg", can_search=True, preset=True
+    ),
     VendorSpec(
         "venus-beauty",
         "Venus Beauty",
@@ -79,8 +75,8 @@ PRESETS: tuple[VendorSpec, ...] = (
         preset=True,
     ),
 )
-# Stores whose pages carry no price data a plain request can read: prices are entered by hand.
-MANUAL_ONLY = frozenset({"mydin", "giant-my", "giant-sg"})
+# Presets that were shipped once and withdrawn (their sites cannot be read): removed when unused.
+RETIRED_PRESETS = ("mydin", "giant-my", "giant-sg")
 # Outlets with their own storefront host (picked in the panel). Postcodes alone do not pick one:
 # the sites resolve them in the browser.
 OUTLETS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -218,9 +214,7 @@ class ProductPageAdapter:
         found = structured.parse_listing(page.text())
         return rank([replace(p, url=absolute(vendor, p.url)) for p in found if p.url], query)
 
-    def probe(self, client: net.Polite, vendor: Vendor) -> Health:  # noqa: PLR0911 - one answer per outcome
-        if vendor.key in MANUAL_ONLY:
-            return Health("unchecked", "No readable price data on this site; enter prices by hand on its product URLs")
+    def probe(self, client: net.Polite, vendor: Vendor) -> Health:
         try:
             if not client.allowed(store_base(vendor) + "/"):
                 return Health("blocked", "robots.txt does not allow this app on the site")

@@ -34,7 +34,7 @@ from supervisor import (
     merge_discovered,
     merge_s6_environment,
 )
-from vendors import PRESETS, VendorError
+from vendors import PRESETS, RETIRED_PRESETS, VendorError
 from webui import (
     PanelArgs,
     PanelError,
@@ -124,6 +124,7 @@ class App:
         self.next_phone_check = 0.0
         self.next_due_check = time.monotonic() + 30
         db.seed_vendors(PRESETS)
+        db.retire_vendors(RETIRED_PRESETS)
 
     # -- options ------------------------------------------------------------------------
     def apply_config(self, raw: dict[str, object], config: Config) -> None:
