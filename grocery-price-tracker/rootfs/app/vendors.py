@@ -68,6 +68,35 @@ PRESETS: tuple[VendorSpec, ...] = (
         preset=True,
     ),
 )
+
+
+@dataclass(frozen=True, slots=True)
+class RetryRule:
+    """How one web page is retried after a transient failure (the store's own Retry-After always wins)."""
+
+    default_wait: float  # seconds to wait when a 429 names no time
+    max_in_run_wait: float  # a wait up to this is waited out now; a longer one is only scheduled
+    tries: int  # reads of one URL per run, the first included
+    down_wait: float  # seconds before the one retry of a network error / 5xx (0: none)
+
+
+DEFAULT_RETRY_RULE = RetryRule(300, 300, 2, 60)
+RETRY_RULES: dict[str, RetryRule] = {
+    "jaya-grocer": RetryRule(120, 180, 3, 60),  # Shopify: 429 fast, usually without a header
+    "village-grocer": RetryRule(120, 180, 3, 60),
+    "meat-club": RetryRule(120, 180, 3, 60),
+    "cold-storage": RetryRule(90, 180, 3, 60),
+    "fairprice": RetryRule(120, 180, 2, 60),
+    "venus-beauty": RetryRule(60, 120, 3, 60),
+    "lotuss": RetryRule(300, 300, 1, 0),  # strict; one read per run
+    "aeon": RetryRule(300, 0, 1, 0),  # DataDome wall: blocked, never retried
+}
+
+
+def retry_rule(vendor: Vendor) -> RetryRule:
+    return RETRY_RULES.get(vendor.key, DEFAULT_RETRY_RULE)
+
+
 # Presets that were shipped once and withdrawn (their sites cannot be read): removed when unused.
 RETIRED_PRESETS = ("mydin", "giant-my", "giant-sg")
 # Withdrawn on purpose, with their product URLs: Imperva walls Sheng Siong, and the app does not try to get past it.

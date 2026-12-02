@@ -177,6 +177,36 @@ class Checker:
             vendor_name=vendor.name,
         )
 
+    def read_with_retries(self, vendor: Vendor, url: str) -> CheckResult:
+        """``read``, retried after the wait the store (or the vendor's rule) names, while it is short.
+
+        A 429 or 503 waits its Retry-After when that is within the rule's in-run limit; a network error or 5xx
+        waits the rule's ``down_wait`` once. Walls, missing pages and changed pages are never retried.
+        """
+
+        rule = vendors_mod.retry_rule(vendor)
+        self.client.retry_defaults[urlsplit(vendor.base_url).hostname or ""] = rule.default_wait
+        result = self.read(vendor, url)
+        tried = 1
+        for attempt in range(1, rule.tries):
+            if result.status == "rate_limited" and result.retry_after is not None:
+                wait = result.retry_after
+                if wait > rule.max_in_run_wait:
+                    break
+            elif result.status == "down" and rule.down_wait > 0 and attempt == 1:
+                wait = rule.down_wait
+            else:
+                break
+            try:
+                self.client.pause(wait + 1)
+            except net.NetError:
+                break
+            result = self.read(vendor, url)
+            tried = attempt + 1
+        if tried > 1 and not result.ok:
+            result = replace(result, reason=f"{result.reason} (read {tried} times in this run)")
+        return result
+
     def _currency(self, vendor: Vendor, url: str, claimed: str) -> str:
         """The store's own currency. A custom shop on a .com address (no country in it) is the one case
         where the page's MYR/SGD is taken as the hint for which country it is in."""
@@ -195,7 +225,7 @@ class Checker:
     def check_offer(self, offer: Offer, vendor: Vendor) -> CheckResult:
         """Check one tracked offer and save what was found."""
 
-        result = self.read(vendor, offer.url)
+        result = self.read_with_retries(vendor, offer.url)
         now = self.clock()
         if offer.manual and not result.ok:
             # a hand-entered price stays as it is; only the reason of the failed read is shown

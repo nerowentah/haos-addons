@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import random
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -13,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 import checker
 import net
 from db import Offer, Vendor
-from helpers import NOW, FakeTransport, fixture, memory_db, polite
+from helpers import NOW, Clock, FakeTransport, fixture, memory_db, polite
 from structured import ParseError, ProductData
 from vendors import PRESETS, Health
 
@@ -156,6 +157,96 @@ class CheckerTest(unittest.TestCase):
         vendor = self.db.vendor(self.vendor.id)
         assert vendor is not None
         self.assertEqual(vendor.status, "ok")
+
+
+class ScriptedAdapter(FakeAdapter):
+    """Answers a URL with the next item of a script (the last one repeats)."""
+
+    def __init__(self, script: list[ProductData | Exception]) -> None:
+        super().__init__()
+        self.script = script
+        self.reads = 0
+
+    def fetch(self, client: net.Polite, vendor: Vendor, url: str) -> ProductData:
+        del client, vendor, url
+        answer = self.script[min(self.reads, len(self.script) - 1)]
+        self.reads += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class RetryTest(unittest.TestCase):
+    GOOD = ProductData(title="Milk 1L", price=5.5, method="json-ld")
+
+    def setUp(self) -> None:
+        self.db = memory_db()
+        self.addCleanup(self.db.close)
+        self.db.seed_vendors(PRESETS)
+        self.tick = Clock()
+        self.client = net.Polite(transport=FakeTransport(), clock=self.tick, sleep=self.tick.sleep)
+
+    def run_check(self, key: str, script: list[ProductData | Exception]) -> tuple[checker.CheckResult, ScriptedAdapter]:
+        vendor = next(v for v in self.db.vendors() if v.key == key)
+        adapter = ScriptedAdapter(script)
+        worker = checker.Checker(
+            self.db,
+            self.client,
+            parse_days=lambda: 7,
+            notify_drop=None,
+            clock=lambda: NOW,
+            rng=random.Random(1),  # noqa: S311 - scheduling jitter
+            adapter_for=lambda _vendor: adapter,
+        )
+        return worker.read_with_retries(vendor, f"{vendor.base_url}/products/milk"), adapter
+
+    def test_a_short_retry_after_is_waited_out_and_read_again(self) -> None:
+        result, adapter = self.run_check("cold-storage", [net.RateLimited("slow", 30), self.GOOD])
+        self.assertTrue(result.ok)
+        self.assertEqual((adapter.reads, self.tick.slept), (2, [31]))
+
+    def test_a_wait_the_store_names_longer_than_the_limit_is_only_scheduled(self) -> None:
+        result, adapter = self.run_check("jaya-grocer", [net.RateLimited("slow", 900), self.GOOD])
+        self.assertEqual(
+            (result.status, result.retry_after, adapter.reads, self.tick.slept), ("rate_limited", 900, 1, [])
+        )
+
+    def test_tries_stop_at_the_rule_and_the_reason_says_so(self) -> None:
+        result, adapter = self.run_check("jaya-grocer", [net.RateLimited("slow", 120)])
+        self.assertEqual((result.status, adapter.reads), ("rate_limited", 3))
+        self.assertIn("read 3 times", result.reason)
+
+    def test_lotuss_and_aeon_are_read_once(self) -> None:
+        for key in ("lotuss", "aeon"):
+            with self.subTest(key=key):
+                _result, adapter = self.run_check(key, [net.RateLimited("slow", 10), self.GOOD])
+                self.assertEqual(adapter.reads, 1)
+
+    def test_a_network_error_is_retried_once_after_a_minute(self) -> None:
+        result, adapter = self.run_check("fairprice", [net.NetError("timeout"), net.NetError("timeout")])
+        self.assertEqual((result.status, adapter.reads, self.tick.slept), ("down", 2, [61]))
+
+    def test_walls_missing_and_changed_pages_are_never_retried(self) -> None:
+        for error in (net.Blocked("wall"), net.Gone("404"), ParseError("changed")):
+            with self.subTest(error=type(error).__name__):
+                _result, adapter = self.run_check("cold-storage", [error, self.GOOD])
+                self.assertEqual(adapter.reads, 1)
+
+    def test_the_stop_event_ends_a_wait(self) -> None:
+        stop = threading.Event()
+        stop.set()
+        self.client.stop = stop
+        result, adapter = self.run_check("cold-storage", [net.RateLimited("slow", 30), self.GOOD])
+        self.assertEqual((result.status, adapter.reads), ("rate_limited", 1))
+
+    def test_a_429_without_a_header_waits_the_stores_default(self) -> None:
+        transport = FakeTransport()
+        transport.add("https://www.jayagrocer.com/products/milk", "slow", 429)
+        client = net.Polite(transport=transport, clock=self.tick, sleep=self.tick.sleep)
+        client.retry_defaults["www.jayagrocer.com"] = 120
+        with self.assertRaises(net.RateLimited) as caught:
+            client.request("https://www.jayagrocer.com/products/milk")
+        self.assertEqual(caught.exception.retry_after, 120)
 
 
 class RoundRobinTest(unittest.TestCase):
