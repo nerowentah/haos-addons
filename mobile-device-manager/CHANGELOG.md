@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18
+
+- Rebuilt on the current Alpine packages (busybox 1.37.0-r32, CVE-2026-140044).
+
 ## 0.1.17
 
 - Shared panel update: tables can have tabs, sortable headings and dropdown filters (used by Grocery Price Tracker).
