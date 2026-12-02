@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2
+
+- **A rate-limited page is retried in the same run.** When a store answers HTTP 429 or 503, the app waits the time the store names (its `Retry-After`) and reads the page again, as long as that wait is short; a longer wait is only scheduled, as before. A 429 with no time uses the store's own default wait, and a network error or server error is retried once after a minute. Each store has its own rule (waits and tries): Jaya Grocer, Village Grocer and The Meat Club 120 s and 3 reads; Cold Storage 90 s and 3; FairPrice 120 s and 2; Venus Beauty 60 s and 3; Lotus's 1 read; other shops 300 s and 2. Walls (AEON, Imperva, Cloudflare), missing pages and changed pages are never retried. The one-request-per-store-per-minute limit is unchanged.
+
 ## 0.7.1
 
 - **Sheng Siong is removed.** Its site answers automated clients with Imperva bot protection, which this app does not try to get past. The store, its product URLs and their price history are deleted on start, and the websocket client it needed is gone from the image.

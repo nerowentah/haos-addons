@@ -117,18 +117,18 @@ def _transport(
         return int(err.code), {k.lower(): v for k, v in (err.headers or {}).items()}, data
 
 
-def retry_after_seconds(value: str | None, now: float | None = None) -> float:
+def retry_after_seconds(value: str | None, now: float | None = None, default: float = DEFAULT_RETRY_AFTER) -> float:
     """Seconds from a Retry-After header (seconds or an HTTP date), bounded."""
 
     if not value:
-        return DEFAULT_RETRY_AFTER
+        return default
     text = value.strip()
     if text.isdigit():
         return float(min(max(int(text), 1), MAX_RETRY_AFTER))
     try:
         moment = email.utils.parsedate_to_datetime(text).timestamp()
     except (TypeError, ValueError):
-        return DEFAULT_RETRY_AFTER
+        return default
     return float(min(max(moment - (now if now is not None else time.time()), 1.0), MAX_RETRY_AFTER))
 
 
@@ -165,6 +165,7 @@ class Polite:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _last: dict[str, float] = field(default_factory=dict, repr=False)
     _cooldown: dict[str, float] = field(default_factory=dict, repr=False)
+    retry_defaults: dict[str, float] = field(default_factory=dict, repr=False)  # host -> wait when a 429 names none
     _robots: dict[str, _Robots] = field(default_factory=dict, repr=False)
     _budget: int | None = field(default=None, repr=False)
     requests: int = 0
@@ -204,6 +205,14 @@ class Polite:
             elif self.stop.wait(wait):
                 raise NetError("The app is stopping")
         if self.stop is not None and self.stop.is_set():
+            raise NetError("The app is stopping")
+
+    def pause(self, seconds: float) -> None:
+        """Wait ``seconds`` (a pending wait ends at once when the app stops, with NetError)."""
+
+        if self.stop is None:
+            self.sleep(seconds)
+        elif self.stop.wait(seconds):
             raise NetError("The app is stopping")
 
     def _rate_limited(self, host: str, seconds: float) -> RateLimited:
@@ -281,7 +290,12 @@ class Polite:
         if (wall and status != 200) or (wall and len(data) < 4096):  # noqa: PLR2004 - a wall page is small
             raise Blocked(f"{host} answered with {wall}; this app does not try to get past it", status=status)
         if status == HTTP_TOO_MANY or (status == HTTP_UNAVAILABLE and "retry-after" in answer_headers):
-            raise self._rate_limited(host, retry_after_seconds(answer_headers.get("retry-after")))
+            raise self._rate_limited(
+                host,
+                retry_after_seconds(
+                    answer_headers.get("retry-after"), default=self.retry_defaults.get(host, DEFAULT_RETRY_AFTER)
+                ),
+            )
         if status in {HTTP_NOT_FOUND, HTTP_GONE}:
             raise Gone(f"{host} says the page does not exist (HTTP {status})", status=status)
         if status in {HTTP_FORBIDDEN, HTTP_UNAUTHORIZED}:
