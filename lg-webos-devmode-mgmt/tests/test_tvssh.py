@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 
 import redact
 import run
+import tvapp
 import tvssh
 import webui
 
@@ -39,6 +40,7 @@ LEGACY_KEY = (
     + "\n".join(BODY[i : i + 64] for i in range(0, len(BODY), 64))
     + "\n-----END RSA PRIVATE KEY-----\n"
 )
+APP_SECRET = "ABCDEFGHJKLM"  # noqa: S105 - a test value
 PUBLIC_KEY = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC placeholder"
 
 
@@ -98,6 +100,28 @@ class ConfigTest(unittest.TestCase):
         session = run.load_config(raw).sessions[0]
         self.assertIsNone(session.host)
         self.assertIsNone(session.passphrase)
+
+    def test_companion_options(self) -> None:
+        dashed = {"app_secret": "abcd-efgh-jklm", "app_port": 9000}  # as the TV shows it
+        session = run.load_config(options(**dashed)).sessions[0]
+        self.assertEqual((session.app_secret, session.app_port), (redact.Secret(APP_SECRET), 9000))
+        self.assertEqual(run.load_config(options(app_secret=APP_SECRET)).sessions[0].app_port, 9981)
+        self.assertNotIn(APP_SECRET, repr(session))
+        app_only = run.load_config(options(app_secret=APP_SECRET, passphrase="")).sessions[0]
+        self.assertEqual((app_only.host, app_only.passphrase), (redact.Secret(HOST), None))
+
+    def test_bad_companion_options_are_refused(self) -> None:
+        bad: list[dict[str, object]] = [
+            {"app_secret": "SHORT"},
+            {"app_secret": "ABCDEFGHJKLO"},  # no letter O in a secret
+            {"app_secret": APP_SECRET, "app_port": 0},
+            {"app_secret": APP_SECRET, "app_port": True},
+            {"host": "", "passphrase": "", "media_player": "", "app_secret": APP_SECRET},  # needs host
+            {"app_secret": APP_SECRET, "passphrase": "", "private_key": OPENSSH_KEY},  # a key needs its passphrase
+        ]
+        for change in bad:
+            with self.subTest(change), self.assertRaises(run.ConfigError):
+                run.load_config(options(**change))
 
 
 class SshTest(unittest.TestCase):
@@ -598,6 +622,71 @@ class AppTest(unittest.TestCase):
         self.assertFalse(pinned.exists())
         with self.assertRaises(webui.PanelError):
             app.panel_action("check_tv", webui.PanelArgs(session="gone"))
+
+    def companion(
+        self,
+        token: str | Exception,
+        hours: float | None = None,
+        **session: object,
+    ) -> run.App:
+        """An app whose session has a companion app answering ``token`` (and ``hours`` in its stats)."""
+
+        def read_token(_app: tvapp.App) -> str:
+            if isinstance(token, Exception):
+                raise token
+            return token
+
+        def read_stats(_app: tvapp.App) -> tvapp.AppStats:
+            if hours is None:
+                raise tvapp.AppUnreachableError("no answer")
+            return tvapp.AppStats("native", None, True, hours, True, 1, 1, None)
+
+        self.patch(tvapp, "read_token", read_token)
+        self.patch(tvapp, "read_stats", read_stats)
+        return self.app(options(app_secret=APP_SECRET, **session))
+
+    def test_the_companion_is_asked_before_ssh(self) -> None:
+        app = self.companion(NEW, hours=500.5)
+        self.tv_hours = 1.0
+        self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
+        self.assertEqual(self.own_key, [], "SSH was not used")
+        self.assertEqual((self.notified, self.checked), (["changed"], [NEW]))
+        self.assertEqual(app.status["tv"].tv_remaining_hours, 500.5)
+
+    def test_an_unreachable_companion_falls_back_to_ssh(self) -> None:
+        app = self.companion(tvapp.AppUnreachableError("no answer"))
+        self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
+        self.assertEqual((self.own_key, self.notified), ([False], []))
+        self.assertEqual(app.status["tv"].tv_state, "Same as saved")
+
+    def test_a_companion_only_session_reports_an_unreachable_tv(self) -> None:
+        app = self.companion(tvapp.AppUnreachableError("no answer"), passphrase="")
+        self.assertFalse(app.verify_tv(app.config.sessions[0], renew_after=False))
+        self.assertEqual((app.status["tv"].tv_state, self.notified, self.own_key), ("TV not reachable", [], []))
+
+    def test_a_refused_secret_is_reported_once_and_ssh_still_works(self) -> None:
+        app = self.companion(tvapp.AppAuthError("refused"))
+        app.verify_tv(app.config.sessions[0], renew_after=False)
+        app.verify_tv(app.config.sessions[0], renew_after=False)
+        self.assertEqual(self.notified, ["app_secret"])
+        self.assertEqual(self.own_key, [False, False])
+
+    def test_developer_mode_off_is_reported(self) -> None:
+        app = self.companion(tvapp.AppNoTokenError("off"), passphrase="")
+        self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
+        self.assertEqual((self.notified, app.status["tv"].tv_state), (["devmode_off"], "Dev Mode off on TV"))
+
+    def test_a_companion_that_cannot_read_the_token_still_gives_the_time_left(self) -> None:
+        app = self.companion(tvapp.AppTokenUnavailableError("no"), hours=321.0, passphrase="")
+        self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
+        status = app.status["tv"]
+        self.assertEqual((status.tv_state, status.tv_remaining_hours), ("App cannot read token", 321.0))
+        self.assertEqual((self.checked, self.notified, self.written), ([], [], []), "the saved token stays")
+
+    def test_a_broken_companion_answer_falls_back(self) -> None:
+        app = self.companion(tvapp.AppProtocolError("odd"))
+        self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
+        self.assertEqual((self.own_key, self.notified), ([False], []))
 
 
 if __name__ == "__main__":

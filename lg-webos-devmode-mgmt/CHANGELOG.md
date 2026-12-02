@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0
+
+- **Read the TV through the DevMode Companion app instead of SSH.** The new per-TV options `app_secret` (the 12-character code the Companion shows) and `app_port` (default 9981) make the app ask the Companion on the TV for the token and the TV's own time left. Without a working Companion it falls back to SSH as before, and `passphrase` is optional when `app_secret` is set. If the TV forbids the Companion to read the token (an unrooted TV), the time left is still shown and the saved token stays in use. A wrong `app_secret` is reported once. The Companion itself lives in the `webos-addons` repository (`DevMode-Companion`), with a build for rooted TVs and one for unrooted TVs.
+
 ## 1.13.5
 
 - Shared panel update: tables can have tabs, sortable headings and dropdown filters (used by Grocery Price Tracker).

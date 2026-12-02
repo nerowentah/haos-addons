@@ -23,6 +23,7 @@ from typing import Literal, TypedDict
 
 import maintenance
 import redact
+import tvapp
 import tvssh
 from safefile import atomic_write
 from webui import (
@@ -110,6 +111,8 @@ class Session:
     passphrase: redact.Secret | None = None  # decrypts the TV's SSH key
     media_player: str = ""  # the TV's entity in Home Assistant: a token read when it turns on
     private_key: redact.Secret | None = None  # the TV's SSH key from the options (else: uploaded or fetched)
+    app_port: int = tvapp.DEFAULT_PORT  # the DevMode Companion app on the TV
+    app_secret: redact.Secret | None = None  # its pairing secret: set to read the token from the app, not over SSH
 
     @property
     def notification_id(self) -> str:
@@ -130,6 +133,7 @@ type Reason = Literal[
     "passphrase",
     "key",
     "hostkey",
+    "app_secret",
     "low_session",
 ]
 
@@ -337,10 +341,29 @@ class TvOptions(TypedDict, total=False):
     passphrase: redact.Secret
     media_player: str
     private_key: redact.Secret
+    app_port: int
+    app_secret: redact.Secret
+
+
+def _port(name: str, raw: object, option: str, what: str) -> int:
+    """``raw`` as a TCP port (raises ConfigError naming ``option``)."""
+
+    port = int(raw) if isinstance(raw, int | str) and str(raw).isdigit() else 0
+    if isinstance(raw, bool) or not 1 <= port <= MAX_PORT:
+        raise ConfigError(f"Session '{name}': {option} must be a number from 1 to {MAX_PORT} ({what} port)")
+    return port
+
+
+def _refuse_without_host(name: str, given: dict[str, str]) -> None:
+    """Raise ConfigError for the first of these options that is set although ``host`` is not."""
+
+    for option, value in given.items():
+        if value:
+            raise ConfigError(f"Session '{name}': {option} needs host (the TV's IP address)")
 
 
 def _tv_options(name: str, entry: dict[str, object]) -> TvOptions:
-    """Validate ``host``, ``port``, ``passphrase`` and ``media_player`` of one session."""
+    """Validate ``host``, ``port``, ``passphrase``, ``media_player`` and the companion app options of one session."""
 
     options: TvOptions = {}
     media_player = str(entry.get("media_player") or "").strip()
@@ -353,26 +376,29 @@ def _tv_options(name: str, entry: dict[str, object]) -> TvOptions:
 
     host = str(entry.get("host") or "").strip()
     private_key = str(entry.get("private_key") or "").strip()
+    app_secret = tvapp.normalize_secret(str(entry.get("app_secret") or ""))
     if not host:
-        if private_key:
-            raise ConfigError(f"Session '{name}': private_key needs host (the TV's IP address) and passphrase")
-        if media_player:
-            raise ConfigError(f"Session '{name}': media_player needs host (the TV's IP address) and passphrase")
+        _refuse_without_host(name, {"private_key": private_key, "app_secret": app_secret, "media_player": media_player})
         return options
     if not tvssh.valid_host(host):
         raise ConfigError(f"Session '{name}': host must be the TV's IP address")
+    options["host"] = redact.Secret(host)
+    if app_secret:
+        if not tvapp.valid_secret(app_secret):
+            raise ConfigError(f"Session '{name}': app_secret must be {tvapp.SECRET_HELP}")
+        options["app_secret"] = redact.Secret(app_secret)
+        options["app_port"] = _port(
+            name, entry.get("app_port", tvapp.DEFAULT_PORT), "app_port", "the DevMode Companion's"
+        )
     passphrase = str(entry.get("passphrase") or "").strip()
     if not passphrase:
+        if app_secret and not private_key:
+            return options  # the companion app alone: no SSH
         raise ConfigError(
             f"Session '{name}': passphrase is required when host is set "
             "(the 6-character code shown in the TV's Developer Mode app)"
         )
-    raw_port = entry.get("port", tvssh.DEFAULT_PORT)
-    port = int(raw_port) if isinstance(raw_port, int | str) and str(raw_port).isdigit() else 0
-    if isinstance(raw_port, bool) or not 1 <= port <= MAX_PORT:
-        raise ConfigError(f"Session '{name}': port must be a number from 1 to {MAX_PORT} (the TV's SSH port, 9922)")
-    options["host"] = redact.Secret(host)
-    options["port"] = port
+    options["port"] = _port(name, entry.get("port", tvssh.DEFAULT_PORT), "port", "the TV's SSH")
     options["passphrase"] = redact.Secret(passphrase)
     if private_key:
         try:
@@ -806,6 +832,13 @@ def notification_text(session: Session, reason: Reason) -> tuple[str, str]:
                 "Developer Mode is switched on again: save the TV's current private key, or check the passphrase."
             ),
         ),
+        "app_secret": (
+            "LG webOS DevMode cannot read the TV",
+            (
+                f"The DevMode Companion app on the TV '{name}' refused the app_secret option. Open the app on the "
+                "TV, read the 12-character code it shows and enter it in the app's Configuration tab."
+            ),
+        ),
         "low_session": (
             "LG webOS DevMode session is running out",
             (
@@ -1226,6 +1259,50 @@ class App:
             known_hosts=self._known_hosts(session),
         )
 
+    def _app(self, session: Session) -> tvapp.App | None:
+        """How to reach this session's DevMode Companion app (None without host and app_secret)."""
+
+        if session.host is None or session.app_secret is None:
+            return None
+        return tvapp.App(host=session.host, port=session.app_port, secret=session.app_secret)
+
+    def _read_app(self, configured: Session, status: SessionStatus, app: tvapp.App) -> tuple[str | None, bool] | None:
+        """Read the token from the companion app: the final answer for ``_read_tv``, or None to try SSH next."""
+
+        ssh_follows = self._tv(configured) is not None
+        try:
+            token = tvapp.read_token(app)
+        except tvapp.AppUnreachableError:
+            _LOGGER.info(
+                "The DevMode Companion app of '%s' does not answer (TV off or app not running)", configured.name
+            )
+            if ssh_follows:
+                return None
+            status.tv_state = "TV not reachable"
+            return None, False
+        except tvapp.AppNoTokenError:
+            _LOGGER.error("TV '%s' has no session token: Developer Mode is off", configured.name)  # noqa: TRY400
+            self._tv_problem(configured, status, "devmode_off", "Dev Mode off on TV")
+            return None, True
+        except tvapp.AppAuthError:
+            _LOGGER.error("The DevMode Companion app of '%s' refused the app_secret option", configured.name)  # noqa: TRY400
+            self._tv_problem(configured, status, "app_secret", "Check app_secret")
+        except tvapp.AppTokenUnavailableError:
+            _LOGGER.info("The DevMode Companion app of '%s' cannot read the token on this TV", configured.name)
+            status.tv_state = "App cannot read token"
+            hours = self._read_tv_session(configured)
+            if hours is not None:
+                status.tv_checked = time.time()
+                status.tv_remaining_hours, status.tv_remaining_at = hours, status.tv_checked
+        except tvapp.AppError as err:
+            _LOGGER.warning("The DevMode Companion app of '%s' gave an unusable answer: %s", configured.name, err)
+            status.tv_state = "Check failed"
+        else:
+            if status.tv_alert == "app_secret":
+                status.tv_alert = None  # the secret works again
+            return token, True
+        return None if ssh_follows else (None, True)
+
     def _key_text(self, session: Session) -> str:
         """Where this TV's SSH key comes from, for the panel."""
 
@@ -1273,6 +1350,11 @@ class App:
     def _read_tv(self, configured: Session, status: SessionStatus) -> tuple[str | None, bool]:
         """The token on the TV (None when there is none to use) and whether the TV was reachable."""
 
+        app = self._app(configured)
+        if app is not None:
+            answer = self._read_app(configured, status, app)
+            if answer is not None:
+                return answer
         tv = self._tv(configured)
         if tv is None:
             return None, True
@@ -1313,6 +1395,14 @@ class App:
     def _read_tv_session(self, session: Session) -> float | None:
         """The session time the TV itself reports (None when it cannot be read)."""
 
+        app = self._app(session)
+        if app is not None:
+            try:
+                hours = tvapp.read_stats(app).remain_hours
+            except tvapp.AppError:
+                hours = None
+            if hours is not None:
+                return hours
         tv = self._tv(session)
         if tv is None:
             return None
@@ -1356,7 +1446,8 @@ class App:
             return reachable
 
         status.tv_checked = time.time()
-        status.tv_alert = None
+        if status.tv_alert != "app_secret":  # still wrong: the SSH fallback worked, but the user was told already
+            status.tv_alert = None
         tv_hours = self._read_tv_session(configured)
         if tv_hours is not None:
             status.tv_remaining_hours, status.tv_remaining_at = tv_hours, status.tv_checked

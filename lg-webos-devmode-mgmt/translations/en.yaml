@@ -36,9 +36,15 @@ configuration:
       port:
         name: TV SSH port (optional)
         description: SSH port of the TV in Developer Mode. Leave empty for 9922.
+      app_port:
+        name: DevMode Companion port (optional)
+        description: Port of the DevMode Companion app on the TV. Leave empty for 9981.
+      app_secret:
+        name: DevMode Companion secret (optional)
+        description: The 12-character code the DevMode Companion app on the TV shows (dashes optional). With it the app reads the token and the TV's time left from the Companion, without SSH, a key or a passphrase; the passphrase is then optional. Needs the TV IP address. Masked.
       passphrase:
         name: Passphrase
-        description: Required when the TV IP address is set. The 6-character code shown in the TV's Developer Mode app; it unlocks the TV's SSH key. Masked.
+        description: Required when the TV IP address is set, unless the DevMode Companion secret is. The 6-character code shown in the TV's Developer Mode app; it unlocks the TV's SSH key. Masked.
       private_key:
         name: TV SSH private key (optional)
         description: The TV's private key file as text, from -----BEGIN to -----END (the ares CLI saves it as <device>_webos in your .ssh folder). Not the public key. With it, Key Server never has to be switched on. You can also upload the file on the TV's card in the LG DevMode panel instead, which keeps it out of these options. Masked.
