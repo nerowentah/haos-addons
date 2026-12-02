@@ -645,11 +645,58 @@ class AppTest(unittest.TestCase):
         self.patch(tvapp, "read_stats", read_stats)
         return self.app(options(app_secret=APP_SECRET, **session))
 
+    def beat(self, app: run.App, answer: Exception | None) -> list[str]:
+        """Run one heartbeat with the companion answering ``answer`` (None: fine); the secrets it was sent."""
+
+        sent: list[str] = []
+
+        def ping(companion: tvapp.App) -> None:
+            sent.append(companion.secret.reveal())
+            if answer is not None:
+                raise answer
+
+        self.patch(tvapp, "ping", ping)
+        app.heartbeat()
+        return sent
+
+    def test_the_heartbeat_tells_the_companion_once_a_minute(self) -> None:
+        app = self.companion(NEW)
+        self.assertEqual(self.beat(app, None), [APP_SECRET])
+        self.assertEqual(app.status["tv"].companion, "Connected")
+        self.assertEqual(self.beat(app, None), [], "not again within the minute")
+        app.beat_at["tv"] -= run.HEARTBEAT_SECONDS
+        self.assertEqual(self.beat(app, None), [APP_SECRET])
+        self.assertIn(
+            {"label": "Companion", "value": "Connected", "unit": ""}, cast("list[object]", self.card(app)["stats"])
+        )
+
+    def test_an_unreachable_companion_is_not_an_alert(self) -> None:
+        app = self.companion(NEW)
+        self.beat(app, tvapp.AppUnreachableError("off"))
+        self.assertEqual((app.status["tv"].companion, self.notified), ("Not reachable", []))
+        app.beat_at["tv"] -= run.HEARTBEAT_SECONDS
+        self.beat(app, None)
+        self.assertEqual(app.status["tv"].companion, "Connected")
+
+    def test_a_refused_secret_stops_the_heartbeat(self) -> None:
+        app = self.companion(NEW)
+        self.beat(app, tvapp.AppAuthError("refused"))
+        self.assertEqual(app.status["tv"].companion, "Secret refused")
+        app.beat_at["tv"] -= run.HEARTBEAT_SECONDS
+        self.assertEqual(self.beat(app, None), [], "no more pings with a secret the app refused")
+
+    def test_the_heartbeat_skips_sessions_without_a_companion_or_paused(self) -> None:
+        plain = self.app()  # host and passphrase, no app_secret
+        self.assertEqual(self.beat(plain, None), [])
+        paused = self.companion(NEW, enabled=False)
+        self.assertEqual(self.beat(paused, None), [])
+
     def test_the_companion_is_asked_before_ssh(self) -> None:
         app = self.companion(NEW, hours=500.5)
         self.tv_hours = 1.0
         self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
         self.assertEqual(self.own_key, [], "SSH was not used")
+        self.assertEqual(app.status["tv"].tv_source, "Companion")
         self.assertEqual((self.notified, self.checked), (["changed"], [NEW]))
         self.assertEqual(app.status["tv"].tv_remaining_hours, 500.5)
 
@@ -658,6 +705,8 @@ class AppTest(unittest.TestCase):
         self.assertTrue(app.verify_tv(app.config.sessions[0], renew_after=False))
         self.assertEqual((self.own_key, self.notified), ([False], []))
         self.assertEqual(app.status["tv"].tv_state, "Same as saved")
+        self.assertEqual(app.status["tv"].tv_source, "SSH")
+        self.assertIn({"label": "Read via", "value": "SSH", "unit": ""}, cast("list[object]", self.card(app)["stats"]))
 
     def test_a_companion_only_session_reports_an_unreachable_tv(self) -> None:
         app = self.companion(tvapp.AppUnreachableError("no answer"), passphrase="")

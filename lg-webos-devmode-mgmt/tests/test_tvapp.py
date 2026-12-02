@@ -136,6 +136,25 @@ class ReadTokenTests(unittest.TestCase):
         self.assertNotIn("m" * 48, redact.scrub(f"token is {'m' * 48}"))
 
 
+class PingTests(unittest.TestCase):
+    def test_ping_sends_the_secret_and_reads_nothing_else(self) -> None:
+        with Served({"/v1/ping": ok({"ok": True})}) as app:
+            tvapp.ping(app)
+        self.assertEqual(FakeApp.seen_auth, [f"Bearer {SECRET}"])
+
+    def test_maps_the_error_answers(self) -> None:
+        cases: list[tuple[int, type[tvapp.AppError]]] = [
+            (401, tvapp.AppAuthError),
+            (429, tvapp.AppAuthError),
+            (404, tvapp.AppProtocolError),  # an older companion without /v1/ping
+            (200, tvapp.AppProtocolError),  # not {"ok": true}
+        ]
+        for status, expected in cases:
+            body = b"{}"
+            with self.subTest(status=status), Served({"/v1/ping": (status, body)}) as app, self.assertRaises(expected):
+                tvapp.ping(app)
+
+
 class ReadStatsTests(unittest.TestCase):
     def test_reads_every_field(self) -> None:
         with Served({"/v1/stats": ok(STATS)}) as app:
@@ -154,6 +173,12 @@ class ReadStatsTests(unittest.TestCase):
             ),
         )
         self.assertEqual(FakeApp.seen_auth, [None], "stats need no secret")
+        self.assertEqual((stats.token_reads, stats.last_token_read_s), (None, None), "older apps do not report them")
+
+    def test_reads_the_token_counters(self) -> None:
+        with Served({"/v1/stats": ok({**STATS, "token_reads": 4, "last_token_read_s": 9})}) as app:
+            stats = tvapp.read_stats(app)
+        self.assertEqual((stats.token_reads, stats.last_token_read_s), (4, 9))
 
     def test_nulls_and_unknown_fields_are_tolerated(self) -> None:
         payload = {"v": 1, "mode": "js", "devmode": None, "remain_hours": None, "token_present": False, "new": 1}
