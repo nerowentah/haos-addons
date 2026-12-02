@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.1
+
+- **The TV card shows how the TV was read and whether the Companion is connected.** New lines: **Read via** (Companion or SSH) and **Companion** (Connected, Not reachable or Secret refused). With `app_secret` set, the app now tells the Companion about once a minute that Home Assistant is here (`GET /v1/ping`, which reads no token), so the TV's own status screen can show **Connected** with this server's address. A refused secret stops the pings until the option changes.
+
 ## 1.14.0
 
 - **Read the TV through the DevMode Companion app instead of SSH.** The new per-TV options `app_secret` (the 12-character code the Companion shows) and `app_port` (default 9981) make the app ask the Companion on the TV for the token and the TV's own time left. Without a working Companion it falls back to SSH as before, and `passphrase` is optional when `app_secret` is set. If the TV forbids the Companion to read the token (an unrooted TV), the time left is still shown and the saved token stays in use. A wrong `app_secret` is reported once. The Companion itself lives in the `webos-addons` repository (`DevMode-Companion`), with a build for rooted TVs and one for unrooted TVs.

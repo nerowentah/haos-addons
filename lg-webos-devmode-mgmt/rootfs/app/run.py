@@ -76,6 +76,7 @@ LOOP_SECONDS = 30
 OPTIONS_CHECK_SECONDS = 30
 PHONE_CHECK_SECONDS = 300
 TV_SETTLE_SECONDS = 20  # after the TV turns on, before its SSH service answers
+HEARTBEAT_SECONDS = 60  # how often the companion app is told that Home Assistant is here
 TV_RETRY_SECONDS = 30
 TV_ATTEMPTS = 3
 TV_OFF_STATES = frozenset({"off", "unavailable", "unknown", ""})
@@ -914,6 +915,8 @@ class SessionStatus:
     tv_drift_alerted: bool = False  # the TV's clock and LG's differ enough to have been named once
     tv_state: str = ""  # outcome of the last token read from the TV, as shown in the panel
     tv_checked: float | None = None  # when the token was last read from the TV
+    companion: str = ""  # the heartbeat's last answer: "Connected", "Not reachable" or "Secret refused"
+    tv_source: str = ""  # what answered the last token read: "Companion" or "SSH" (empty: nothing did)
     tv_alert: Reason | None = None  # a problem on the TV the user has been told about
 
 
@@ -999,6 +1002,8 @@ class App:
         self.tv_tokens: dict[str, redact.Secret] = {}  # tokens read from the TV (memory only, never on disk)
         self.tv_on: dict[str, bool] = {}  # last power state seen per session
         self.tv_due: dict[str, tuple[float, int]] = {}  # session -> (when to read the TV, attempts left)
+        self.beat_at: dict[str, float] = {}  # session -> when the companion app was last pinged (monotonic)
+        self.beat_refused: dict[str, redact.Secret] = {}  # session -> the secret the app refused (not pinged again)
 
     # -- options ------------------------------------------------------------
     def view_config(self) -> Config:
@@ -1227,6 +1232,38 @@ class App:
                 _LOGGER.info("'%s' turned on; reading its token shortly", session.name)
                 self.tv_due[session.notification_id] = (time.monotonic() + TV_SETTLE_SECONDS, TV_ATTEMPTS)
 
+    def heartbeat(self) -> None:
+        """Tell each companion app that Home Assistant is here, about once a minute, so the TV can show it.
+
+        Silent when the TV is off. A refused secret stops the pings for that secret: the alert for it
+        comes from the token read, and a changed option starts them again.
+        """
+
+        now = time.monotonic()
+        for session in self.config.sessions:
+            app = self._app(session)
+            key = session.notification_id
+            if (
+                not session.enabled
+                or app is None
+                or now - self.beat_at.get(key, -HEARTBEAT_SECONDS) < HEARTBEAT_SECONDS
+            ):
+                continue
+            if self.beat_refused.get(key) == app.secret:
+                continue
+            self.beat_at[key] = now
+            status = self.status.setdefault(key, SessionStatus())
+            try:
+                tvapp.ping(app)
+            except tvapp.AppAuthError:
+                self.beat_refused[key] = app.secret
+                status.companion = "Secret refused"
+            except tvapp.AppError:
+                status.companion = "Not reachable"
+            else:
+                self.beat_refused.pop(key, None)
+                status.companion = "Connected"
+
     def run_tv_checks(self) -> None:
         """Read the token from every TV whose check is due (retried while the TV is not reachable yet)."""
 
@@ -1350,10 +1387,13 @@ class App:
     def _read_tv(self, configured: Session, status: SessionStatus) -> tuple[str | None, bool]:
         """The token on the TV (None when there is none to use) and whether the TV was reachable."""
 
+        status.tv_source = ""
         app = self._app(configured)
         if app is not None:
             answer = self._read_app(configured, status, app)
             if answer is not None:
+                if answer[0] is not None:
+                    status.tv_source = "Companion"
                 return answer
         tv = self._tv(configured)
         if tv is None:
@@ -1376,7 +1416,7 @@ class App:
         try:
             if own_key:
                 tvssh.store_key(tv, own_key.reveal().encode("utf-8"), "option")
-            return tvssh.read_token_with_key(tv, own_key=own_key is not None), True
+            token = tvssh.read_token_with_key(tv, own_key=own_key is not None)
         except tvssh.UnreachableError:
             _LOGGER.info("'%s' is not reachable over SSH (off or asleep)", configured.name)
             status.tv_state = "TV not reachable"
@@ -1391,6 +1431,9 @@ class App:
                 _LOGGER.error("TV '%s' %s", configured.name, log_text)  # noqa: TRY400 - no traceback needed
                 self._tv_problem(configured, status, reason, state)
             return None, True
+        else:
+            status.tv_source = "SSH"
+            return token, True
 
     def _read_tv_session(self, session: Session) -> float | None:
         """The session time the TV itself reports (None when it cannot be read)."""
@@ -1543,6 +1586,7 @@ class App:
             self.refresh_phones()
         self.watch_power()
         self.run_tv_checks()
+        self.heartbeat()
         for session in self.config.sessions:  # the time left counts down between answers from LG
             known = self.status.get(session.notification_id)
             if known is not None and not known.running:
@@ -1673,6 +1717,9 @@ class App:
         ]
         if session.host:
             stats.append(stat("TV token", status.tv_state or "Not checked"))
+            stats.append(stat("Read via", status.tv_source or "Nothing"))
+            if session.app_secret is not None:
+                stats.append(stat("Companion", status.companion or "Not checked"))
             stats.append(stat("Last TV check", _clock(status.tv_checked)))
             stats.append(stat("SSH key", self._key_text(session)))
             actions.append(

@@ -161,7 +161,7 @@ The DevMode Companion is a small app that runs on the TV and answers over your n
 
 1. Install the Companion on the TV and open it. It shows a 12-character code.
 2. Set the TV's `host`, `app_secret` (the code, dashes optional) and, if you changed it, `app_port` (default `9981`). `passphrase` is then optional.
-3. Before each check the app asks the Companion first, then SSH if the Companion does not answer, then uses the saved token.
+3. About once a minute the app pings the Companion, so the TV's status screen shows **Connected** with this server's address. Before each check the app asks the Companion first, then SSH if the Companion does not answer, then uses the saved token.
 
 Tested so far on one TV, webOS 11.2.0, unrooted: the Companion hands over the token, but the TV's own time left is not readable there, so only LG's value is shown. A TV that will not let the Companion read the token shows **App cannot read token**, and the saved token stays in use. The Companion speaks plain HTTP on your network: keep the TV on a trusted network.
 

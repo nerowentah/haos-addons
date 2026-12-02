@@ -71,6 +71,8 @@ class AppStats:
     uptime_s: int | None
     rss_kb: int | None
     last_error: str | None
+    token_reads: int | None = None  # how many times the app handed out the token since it started
+    last_token_read_s: int | None = None  # seconds since the last time
 
 
 def valid_secret(text: str) -> bool:
@@ -142,7 +144,20 @@ def read_stats(app: App) -> AppStats:
         uptime_s=int(uptime) if uptime is not None else None,
         rss_kb=int(rss) if rss is not None else None,
         last_error=_text(payload.get("last_error")),
+        token_reads=int(reads) if (reads := _number(payload.get("token_reads"))) is not None else None,
+        last_token_read_s=int(ago) if (ago := _number(payload.get("last_token_read_s"))) is not None else None,
     )
+
+
+def ping(app: App) -> None:
+    """``GET /v1/ping``: tell the app that Home Assistant is here (raises AppError). Reads no token."""
+
+    status, payload = _get(app, "/v1/ping", authorized=True)
+    if status == 200 and payload.get("ok") is True:  # noqa: PLR2004
+        return
+    if status in (401, 429):
+        raise AppAuthError("the companion app refused the secret" if status == 401 else "the companion app is locked")  # noqa: PLR2004
+    raise AppProtocolError(f"unexpected answer {status} from the companion app")
 
 
 def read_token(app: App) -> str:
