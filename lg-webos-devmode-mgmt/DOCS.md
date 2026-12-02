@@ -54,7 +54,9 @@ Session fields:
 | `enabled` | Optional, default `true`. Set it to `false` to pause scheduled renewals and keep the token. This is the panel's **Auto renew** switch. |
 | `host` | Optional. The TV's IP address. Set it to let the app read the token from the TV itself. See [Reading the token from the TV automatically](#reading-the-token-from-the-tv-automatically). Masked. |
 | `port` | Optional. The TV's SSH port, default `9922`. |
-| `passphrase` | **Required when `host` is set.** The 6-character, case-sensitive code shown in the TV's Developer Mode app. Masked. |
+| `app_port` | Optional. The port of the DevMode Companion app on the TV, default `9981`. |
+| `app_secret` | Optional. The 12-character code the DevMode Companion app on the TV shows (dashes optional). Needs `host`. The app then reads the token and the TV's own time left from the Companion without SSH, and falls back to SSH when it does not answer. Masked. |
+| `passphrase` | **Required when `host` is set**, unless `app_secret` is. The 6-character, case-sensitive code shown in the TV's Developer Mode app. Masked. |
 | `private_key` | Optional. The TV's SSH private key as text, instead of uploading it in the panel or using Key Server. Masked. |
 | `media_player` | Optional. The TV's entity from the LG webOS TV integration, for example `media_player.living_room_tv`. The token is read each time it turns on. |
 
@@ -152,6 +154,16 @@ Inside an LG maintenance window the token is still read and compared, but LG is 
 - The TV's SSH host key is remembered on first contact. If it changes later, the app refuses to connect and tells you.
 - The token read from the TV is not written to the app's data folder.
 - The app only ever runs two fixed, read-only commands on the TV: one prints the token file, the other asks the Developer Mode service for the session time. It changes nothing on the TV.
+
+## Reading the token through the DevMode Companion app
+
+The DevMode Companion is a small app that runs on the TV and answers over your network, so the add-on needs no SSH key, Key Server or passphrase. It is built and installed from the `webos-addons` repository (folder `DevMode-Companion`): a Rust binary for rooted TVs, or a JS app you install with `ares-install` on an unrooted one.
+
+1. Install the Companion on the TV and open it. It shows a 12-character code.
+2. Set the TV's `host`, `app_secret` (the code, dashes optional) and, if you changed it, `app_port` (default `9981`). `passphrase` is then optional.
+3. Before each check the app asks the Companion first, then SSH if the Companion does not answer, then uses the saved token.
+
+Tested so far on one TV, webOS 11.2.0, unrooted: the Companion hands over the token, but the TV's own time left is not readable there, so only LG's value is shown. A TV that will not let the Companion read the token shows **App cannot read token**, and the saved token stays in use. The Companion speaks plain HTTP on your network: keep the TV on a trusted network.
 
 ## Panel
 
