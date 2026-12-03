@@ -2,3 +2,6 @@
 **/rootfs/etc/s6-overlay/** text eol=lf
 # CI helper scripts run on Linux runners: always LF.
 .github/scripts/*.sh text eol=lf
+
+# Git hooks must stay LF or they fail to run.
+.githooks/* text eol=lf

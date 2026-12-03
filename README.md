@@ -149,3 +149,9 @@ cosign verify ghcr.io/nerowentah/power-tnb:0.5.1 \
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Git hooks
+
+Commits are checked locally by `pre-commit`, `commit-msg` and `pre-push` hooks; enable them once per clone with `git config core.hooksPath .githooks`.
+The checks are listed in [`.githooks/checks.mjs`](.githooks/checks.mjs). A missing tool fails the hook;
+set `HOOKS_ALLOW_MISSING=1` to skip it, or use `--no-verify` to bypass the hooks once.
