@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v1.1.0 (8cfae0383d788042e23700e3195522cb2c69db05)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -18,21 +18,35 @@ name: Shared PR Auto-Update
 # reason dependabot.yml sets rebase-strategy: disabled). Queued = open, non-draft,
 # same-repo, and auto-merge enabled or opened by the repository owner.
 #
-# Only GITHUB_TOKEN is used (no GitHub App is available). Despite the general
-# rule that GITHUB_TOKEN events start no workflows, an update-branch merge DOES
-# fire pull_request `synchronize` (observed: the run's actor is
-# github-actions[bot], its triggering actor the PR author). So after an update
-# the queue waits for those pull_request runs and dispatches (workflow_dispatch,
-# which GITHUB_TOKEN may always trigger) only the workflows that did not start;
-# dispatching all of them ran CI twice on the one self-hosted runner. A run
-# GitHub holds for approval (`action_required`, seen in the consumer repos)
-# does not count as started: it is left alone and the workflow is dispatched,
-# so approving it by hand would only duplicate CI. A PR that
-# needs no update (its CI was deferred) is dispatched directly. Either way the
-# check runs land on the head SHA under the names the ruleset requires
-# ("shared-ci / lint", ...), and auto-merge completes. The dispatched workflows are the caller's `dispatch-workflows`;
-# shared-ci scopes its terraform job on a non-base ref to the branch's diff, and
-# the other jobs scan the whole tree as they do on a PR.
+# The queue acts as the repository owner through a fine-grained PAT, the
+# caller's CI_LIFECYCLE_PAT secret (Contents, Pull requests, Issues, Actions, Commit
+# statuses and Workflows: read/write). It replaced GITHUB_TOKEN on 2026-12-09
+# after the queue stalled (2026-12-08, #499/#500), because GitHub treats what
+# GITHUB_TOKEN does as the bot's:
+#   - runs it starts fire no `workflow_run`, so the CI the queue started never
+#     woke the queue again; the */30 schedule actually fires every 8-12 h;
+#   - pull_request runs from its update-branch were held for approval
+#     (`action_required`);
+#   - it may not update a PR that changes .github/workflows, and Dependabot
+#     ignores its commands.
+# With the PAT, an update-branch merge fires pull_request `synchronize` like a
+# person's push, and every run the queue starts fires `workflow_run` when it
+# completes, so the queue serves the next PR without waiting for the schedule.
+# After an update the queue still waits for those pull_request runs and
+# dispatches (workflow_dispatch) only the workflows that did not start;
+# dispatching all of them ran CI twice on the one self-hosted runner. A run held
+# for approval (`action_required`) does not count as started, should one appear.
+# A PR that needs no update (its CI was deferred) is dispatched directly. A
+# dispatched run's check runs land on the head SHA, but GitHub leaves
+# workflow_dispatch suites out of a PR's checks: they neither satisfy the
+# ruleset's required checks nor appear in statusCheckRollup (2026-11-28:
+# nexusweb #111, toolbox #209 and url-unshortener #110 stayed BLOCKED with green
+# dispatches). So once the run finishes, the queue copies each "<caller> / <job>"
+# result to the head as a commit status of the same name, linking to the run; a
+# status counts for both, and auto-merge completes. The dispatched workflows are
+# the caller's `dispatch-workflows`; shared-ci scopes its terraform job on a
+# non-base ref to the branch's diff, and the other jobs scan the whole tree as
+# they do on a PR.
 #
 # Those dispatches run PR-branch code on the self-hosted runner. Candidates are
 # limited to same-repo PRs that either have auto-merge enabled - only a user with
@@ -59,8 +73,7 @@ name: Shared PR Auto-Update
 # the line instead of holding up every newer PR, as GitHub's merge queue drops a
 # failing PR: it is labeled queue-blocked (with a comment saying why) when it has
 # merge conflicts, a failed "<caller> / <job>" check on an up-to-date head, or
-# changes workflow files that GITHUB_TOKEN may not update (a Dependabot PR is
-# first asked to rebase itself, which it can, and given an hour). It rejoins in
+# changes workflow files while CI_LIFECYCLE_PAT lacks the Workflows permission. It rejoins in
 # number order when its head changes or the reason clears; removing the label
 # by hand also works. "Behind" comes from the compare
 # API, since a PR missing required checks reports BLOCKED rather than BEHIND.
@@ -68,12 +81,10 @@ name: Shared PR Auto-Update
 # shared-pr-queue.yml defers pull_request runs and hand-made dispatches with the
 # same pick, so CI only ever runs for the PR this job would choose.
 #
-# Dependabot PRs are auto-merged with GITHUB_TOKEN, and that merge fires no
-# `push` and no pull_request `closed` (checked 2026-11-28 on toolbox #208/#209,
-# keyvault #84). So callers also trigger on `workflow_run` of the CI workflows:
-# when the front PR's CI completes green, this job waits up to 2 min for the
-# auto-merge and then serves the next PR in the same run. The schedule remains
-# the fallback; `push` shortens the wait after a manual merge.
+# Callers trigger on `workflow_run` of the CI workflows: when the front PR's CI
+# completes green, this job waits up to 2 min for the auto-merge and then serves
+# the next PR in the same run (an auto-merge fires no `push`). `push` covers a
+# manual merge; the schedule is only a slow last resort.
 
 on:
   workflow_call:
@@ -88,6 +99,11 @@ on:
         required: false
         default: shared-ci / lint
         description: A required check name whose absence on a PR head means its CI never ran (deferred).
+    secrets:
+      queue-token:
+        required: true
+        description: >-
+          Fine-grained PAT of the repository owner (Contents, Pull requests, Issues, Actions, Commit statuses, Workflows: read/write). Runs it starts fire workflow_run and are not held for approval, unlike GITHUB_TOKEN's.
 
 permissions:
   contents: read
@@ -98,17 +114,22 @@ jobs:
     # day it should not hold the self-hosted runner (same as red-run-audit.yml).
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Two tokens. CI_LIFECYCLE_PAT (GH_TOKEN) makes every call that writes or starts
+    # something, so its runs fire workflow_run and are never held for approval.
+    # GITHUB_TOKEN (READ_TOKEN) only reads statusCheckRollup: a fine-grained PAT
+    # cannot read check runs at all (the Checks permission exists only for
+    # GitHub Apps; checked 2026-12-09, GraphQL and REST both 403).
     permissions:
-      contents: write # PUT /pulls/{n}/update-branch writes a merge commit to the PR head
-      pull-requests: write
-      actions: write # gh workflow run
-      # statusCheckRollup (the in-flight check) reads check runs and commit
-      # statuses; without these GraphQL fails with "Resource not accessible by
-      # integration".
-      checks: read
-      statuses: read
+      contents: read
+      pull-requests: read # gh pr list/view
+      checks: read # check runs in statusCheckRollup
+      # statusCheckRollup also resolves each check suite's workflow run; without
+      # it GraphQL answers "Resource not accessible by integration" (2026-12-09).
+      actions: read
+      statuses: read # commit statuses in statusCheckRollup
     env:
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.queue-token }}
+      READ_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
     steps:
       - name: Harden Runner
@@ -127,15 +148,33 @@ jobs:
           BLOCK_LABEL: queue-blocked
         run: |
           set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The CI_LIFECYCLE_PAT secret is missing or empty: create it (see .github/workflows/docs/pr-queue.md) and pass it as secrets.queue-token."
+            exit 1
+          fi
+
+          # statusCheckRollup mixes check runs ({name, status, conclusion}) and
+          # commit statuses ({context, state}); the queue's own copies of
+          # dispatched results are statuses. Read both as check runs.
+          norm() {
+            jq -c 'map(.statusCheckRollup |= map(if has("context") then {name: .context,
+              status: (if .state == "PENDING" or .state == "EXPECTED" then "IN_PROGRESS" else "COMPLETED" end),
+              conclusion: (if .state == "ERROR" then "FAILURE" else .state end),
+              completedAt: (.startedAt // .createdAt // "")} else . end))'
+          }
+          reread() { # <pr> -> the PR as listed, with a fresh rollup
+            GH_TOKEN="$READ_TOKEN" gh pr view "$1" --repo "$REPO" --json number,headRefName,headRefOid,autoMergeRequest,author,mergeStateStatus,statusCheckRollup,labels |
+              jq -c '[.]' | norm | jq -c '.[0]'
+          }
 
           # Every open, non-draft, same-repo PR against the base with auto-merge
           # enabled or opened by the repository owner - including the ones the
           # queue took out of the line, which are re-checked below.
-          open=$(gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
+          open=$(GH_TOKEN="$READ_TOKEN" gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
             --json number,headRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,statusCheckRollup,labels |
             jq -c --arg owner "$OWNER" '[.[]
               | select((.isCrossRepository | not) and (.isDraft | not) and (.autoMergeRequest != null or .author.login == $owner))]
-              | sort_by(.number)')
+              | sort_by(.number)' | norm)
 
           # Commits on main missing from a head. mergeStateStatus alone is not
           # enough: a PR whose required checks are missing (CI deferred by
@@ -156,10 +195,16 @@ jobs:
           }
 
           # The queue's own notes on a PR, newest last: hidden markers in its
-          # comments ("<!-- pr-queue:<kind> sha=<head> -->").
+          # comments ("<!-- pr-queue:<kind> sha=<head> -->"). It comments as the
+          # CI_LIFECYCLE_PAT's user; github-actions[bot] wrote the notes from before
+          # the PAT (2026-12-09).
+          if ! QUEUE_LOGIN=$(gh api user --jq .login); then
+            echo "::error::CI_LIFECYCLE_PAT was refused (expired or revoked?): renew it and update the secret."
+            exit 1
+          fi
           marker() { # <pr> <kind> -> "<sha> <created_at>" of the newest marker, or empty
             gh api "repos/$REPO/issues/$1/comments?per_page=100" \
-              --jq "[.[] | select(.user.login == \"github-actions[bot]\")
+              --jq "[.[] | select(.user.login == \"$QUEUE_LOGIN\" or .user.login == \"github-actions[bot]\")
                 | select(.body | test(\"<!-- pr-queue:$2 sha=[0-9a-f]+ -->\"))
                 | {sha: (.body | capture(\"<!-- pr-queue:$2 sha=(?<s>[0-9a-f]+) -->\").s), at: .created_at}]
                 | last | if . == null then empty else \"\(.sha) \(.at)\" end"
@@ -183,6 +228,37 @@ jobs:
               case "$active" in *" $wf "*) hit="$hit $wf" ;; esac
             done
             echo "${hit# }"
+          }
+
+          # Copies the latest finished dispatched run of each DISPATCH_WORKFLOWS
+          # on <sha> to the head as commit statuses, one per "<caller> / <job>"
+          # (see the header: GitHub does not count workflow_dispatch checks on a
+          # PR). Skipped jobs pass, as a skipped check does. Statuses already
+          # posted with the same state and run are not repeated. The trust is
+          # the run's own: a PR's code decides its pull_request checks as well.
+          mirror_dispatch() { # <sha> -> how many statuses it posted
+            local posted=0 have id wf url conclusion name state
+            have=$(gh api "repos/$REPO/commits/$1/statuses?per_page=100" --jq '.[] | "\(.context)\t\(.state)\t\(.target_url)"')
+            while IFS=$'\t' read -r id wf url; do
+              [ -n "$id" ] || continue
+              case " $DISPATCH_WORKFLOWS " in *" $wf "*) ;; *) continue ;; esac
+              while IFS=$'\t' read -r conclusion name; do
+                case "$name" in *" / "*) ;; *) continue ;; esac
+                case "$conclusion" in
+                  success | skipped | neutral) state=success ;;
+                  failure | timed_out | startup_failure | action_required) state=failure ;;
+                  cancelled) state=error ;;
+                  *) continue ;;
+                esac
+                grep -qxF "$name"$'\t'"$state"$'\t'"$url" <<<"$have" && continue
+                gh api -X POST "repos/$REPO/statuses/$1" -f state="$state" -f context="$name" \
+                  -f target_url="$url" -f description="From the PR queue's dispatched run" >/dev/null
+                posted=$((posted + 1))
+              done < <(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | "\(.conclusion)\t\(.name)"')
+            done < <(gh api "repos/$REPO/actions/runs?head_sha=$1&event=workflow_dispatch&status=completed&per_page=100" \
+              --jq '.workflow_runs | group_by(.path) | map(max_by(.run_number)) | .[]
+                | "\(.id)\t\(.path | split("/") | last | sub("@.*$"; ""))\t\(.html_url)"')
+            echo "$posted"
           }
 
           # Out of the line: like GitHub's merge queue removing a failing PR, a
@@ -222,7 +298,10 @@ jobs:
             if [ "$head" != "$bsha" ]; then unblock "$n" "its head changed"; continue; fi
             case "$kind" in
               dirty) [ "$(jq -r '.mergeStateStatus' <<<"$pr")" != DIRTY ] && unblock "$n" "no more merge conflicts" ;;
-              red) [ -z "$(red_checks "$pr")" ] && unblock "$n" "its failed checks were re-run green" ;;
+              red)
+                [ -z "$(running_ci "$head")" ] && [ "$(mirror_dispatch "$head")" -gt 0 ] && pr=$(reread "$n")
+                [ -z "$(red_checks "$pr")" ] && unblock "$n" "its failed checks were re-run green"
+                ;;
               workflows) [ "$(behind_by "$head")" -eq 0 ] && unblock "$n" "it is up to date with $BASE" ;;
             esac
           done
@@ -230,11 +309,11 @@ jobs:
           # Queued PRs, oldest first. QUEUE-RULE: the select() line must stay
           # identical to shared-pr-queue.yml's (check-workflows.mjs). Re-read so
           # PRs unblocked above count.
-          prs=$(gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
+          prs=$(GH_TOKEN="$READ_TOKEN" gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
             --json number,headRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,statusCheckRollup,labels |
             jq -c --arg owner "$OWNER" --arg l "$BLOCK_LABEL" '[.[]
               | select((.isDraft | not) and (.isCrossRepository | not) and ([.labels[].name] | index($l) | not) and (.autoMergeRequest != null or .author.login == $owner))]
-              | sort_by(.number)')
+              | sort_by(.number)' | norm)
 
           # QUEUE-FRONT: strict order. Only the OLDEST queued PR is served and the
           # queue never skips a healthy one: a newer PR moves up only when the
@@ -245,7 +324,6 @@ jobs:
             number=$(jq -r '.number' <<<"$next")
             branch=$(jq -r '.headRefName' <<<"$next")
             sha=$(jq -r '.headRefOid' <<<"$next")
-            author=$(jq -r '.author.login' <<<"$next")
 
             if [ "$(jq -r '.mergeStateStatus' <<<"$next")" = "DIRTY" ]; then
               block "$number" dirty "$sha" "it has merge conflicts with \`$BASE\`"
@@ -262,6 +340,10 @@ jobs:
               if [ -n "$running" ]; then
                 echo "PR #$number is up to date and its CI is queued or running ($running); waiting for it."
                 exit 0
+              fi
+              if [ "$(mirror_dispatch "$sha")" -gt 0 ]; then
+                echo "PR #$number: copied its dispatched CI results to $sha as commit statuses."
+                next=$(reread "$number")
               fi
               red=$(red_checks "$next")
               if [ -n "$red" ]; then
@@ -303,24 +385,10 @@ jobs:
               echo "PR #$number ($branch) is $behind commit(s) behind $BASE; updating from $sha"
               if ! out=$(gh api -X PUT "repos/$REPO/pulls/$number/update-branch" -f expected_head_sha="$sha" 2>&1); then
                 if grep -q 'workflows. permission\|without .workflows' <<<"$out"; then
-                  # GITHUB_TOKEN may not write .github/workflows, so it cannot
-                  # merge main into a PR that changes workflow files. Dependabot
-                  # can: ask it to rebase once per head, then give it an hour.
-                  if [ "$author" = "app/dependabot" ] || [ "$author" = "dependabot[bot]" ]; then
-                    asked=$(marker "$number" rebase)
-                    if [ "${asked%% *}" != "$sha" ]; then
-                      gh pr comment "$number" --repo "$REPO" --body "$(printf '@dependabot rebase\n\n<!-- pr-queue:rebase sha=%s -->' "$sha")" >/dev/null
-                      echo "PR #$number changes workflow files, which GITHUB_TOKEN may not update; asked Dependabot to rebase it."
-                      exit 0
-                    fi
-                    if [ $(( $(date +%s) - $(date -d "${asked#* }" +%s) )) -lt 3600 ]; then
-                      echo "PR #$number: waiting for the Dependabot rebase requested at ${asked#* }."
-                      exit 0
-                    fi
-                    block "$number" workflows "$sha" "it changes workflow files, which the queue's token may not update, and Dependabot did not rebase it within an hour. Comment \`@dependabot rebase\` or update the branch by hand"
-                  else
-                    block "$number" workflows "$sha" "it changes workflow files, which the queue's token may not update. Update the branch from \`$BASE\` yourself (\"Update branch\" or a merge/rebase push)"
-                  fi
+                  # CI_LIFECYCLE_PAT lacks the Workflows permission, so it cannot merge
+                  # main into a PR that changes workflow files.
+                  echo "::warning::CI_LIFECYCLE_PAT has no Workflows (read/write) permission; grant it to let the queue update PRs that change workflow files."
+                  block "$number" workflows "$sha" "it changes workflow files, and the queue's CI_LIFECYCLE_PAT lacks the Workflows permission. Grant it, or update the branch from \`$BASE\` yourself (\"Update branch\" or a merge/rebase push)"
                   continue 2
                 fi
                 if grep -q 'head ref does not exist' <<<"$out"; then
