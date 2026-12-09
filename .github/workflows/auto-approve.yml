@@ -2,8 +2,14 @@ name: Dependabot Auto-Approval
 
 # opened/reopened only: the approval and auto-merge persist across pushes (the
 # ruleset does not dismiss stale reviews).
+#
+# pull_request, not pull_request_target: since 2026-12-02 GitHub blocks
+# pull_request_target on public repositories by default, and every run here
+# ended in startup_failure. A Dependabot pull_request run gets the write
+# GITHUB_TOKEN the job's `permissions:` asks for, which is all the approval and
+# auto-merge need; no PR code is checked out or run either way.
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] - required so dependabot PRs get a write GITHUB_TOKEN; no PR-controlled code is checked out or executed and shared-auto-approve.yml gates every job on the PR author + same-repo head
+  pull_request:
     types: [opened, reopened]
 
 permissions:
