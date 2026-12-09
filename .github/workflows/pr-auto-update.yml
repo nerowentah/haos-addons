@@ -1,18 +1,19 @@
 name: PR Auto-Update
 
-# Serial PR queue: see nerowentah/scripts shared-pr-auto-update.yml. `push`
-# shortens the wait after a manual merge; the schedule picks up GITHUB_TOKEN
-# auto-merges, which fire no push.
+# Serial PR queue: see nerowentah/scripts shared-pr-auto-update.yml. It acts
+# through the CI_LIFECYCLE_PAT secret (the owner's fine-grained PAT), so the CI
+# it starts fires `workflow_run` here when it completes and the next PR is
+# served at once. `push` covers a manual merge; the schedule is a slow last
+# resort (GitHub runs it every 8-12 h, not every 30 min).
 on:
   push:
     branches: [main]
   schedule:
     - cron: "*/30 * * * *"
   workflow_dispatch:
-  # GITHUB_TOKEN auto-merges fire no push and no PR `closed`, so serve the next
-  # PR when the front PR's CI completes (the queue waits briefly for the merge).
   # zizmor: ignore[dangerous-triggers] - runs default-branch code only, checks
-  # out nothing and reads no artifacts: it only calls gh with this repo's token.
+  # out nothing and reads no artifacts: it only calls gh with CI_LIFECYCLE_PAT, and a
+  # workflow_run event never carries secrets to fork code.
   workflow_run:
     workflows: [Code Quality, Builder, CodeQL]
     types: [completed]
@@ -26,12 +27,15 @@ permissions:
 
 jobs:
   queue:
+    # GITHUB_TOKEN only reads PR checks; CI_LIFECYCLE_PAT makes every write.
     permissions:
-      contents: write
-      pull-requests: write
-      actions: write
+      contents: read
+      pull-requests: read
       checks: read
+      actions: read
       statuses: read
     uses: ./.github/workflows/shared-pr-auto-update.yml
     with:
       dispatch-workflows: code-quality.yml builder.yaml codeql.yml
+    secrets:
+      queue-token: ${{ secrets.CI_LIFECYCLE_PAT }}

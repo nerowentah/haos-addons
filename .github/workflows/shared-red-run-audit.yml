@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v1.1.0 (8cfae0383d788042e23700e3195522cb2c69db05)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
 # .github/workflows/shared-red-run-audit.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -16,12 +16,15 @@ name: Shared Red Run Audit
 #
 #   - a later success of the same workflow on the same branch supersedes it, or
 #   - its branch has been deleted (merged or closed, so there is nothing left to
-#     rerun) and the same workflow has succeeded on the default branch since, or
+#     rerun) and the same workflow has succeeded since on any branch, or
 #   - it is still inside the 24h grace window.
 #
-# The default-branch rule matters because a merged PR's branch is deleted with it:
+# The deleted-branch rule matters because a merged PR's branch is deleted with it:
 # that last red run can never be followed by a success on the same branch, so
 # reporting it would make every merge look like an unexplained failure forever.
+# Any branch, not just the default one: a workflow that only triggers on pull
+# requests (Dependabot auto-approval, say) never runs on the default branch, so
+# its later success can only ever show up on another PR's branch.
 #
 # Runs on a hosted runner with no secrets and no checkout, so it works even when
 # the self-hosted runner is down. Closes the issue once nothing is left.
@@ -57,7 +60,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
           AUDIT_LABEL: ${{ inputs.label }}
           RUNBOOK: ${{ inputs.runbook }}
         run: |
@@ -88,13 +90,13 @@ jobs:
           gh api --paginate "repos/$REPO/branches?per_page=100" --jq '.[].name' | sort -u > branches.txt
 
           # Keep a candidate when its branch is still live, or when the workflow
-          # has not gone green on the default branch since the run.
-          jq -r --slurpfile runs runs.json --rawfile branches branches.txt --arg default "$DEFAULT_BRANCH" '
+          # has not gone green on any branch since the run.
+          jq -r --slurpfile runs runs.json --rawfile branches branches.txt '
             ($runs[0]) as $all
             | ($branches | split("\n") | map(select(length > 0))) as $live
             | map(. as $r | select((($live | index($r.head_branch)) != null)
                 or ([$all[] | select(.workflow_id == $r.workflow_id
-                      and .head_branch == $default and .conclusion == "success"
+                      and .conclusion == "success"
                       and .id > $r.id)] | length == 0)))
             | sort_by(.name, .head_branch, .created_at)
             | group_by([.name, .head_branch])

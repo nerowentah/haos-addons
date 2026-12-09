@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v1.1.0 (8cfae0383d788042e23700e3195522cb2c69db05)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
 # .github/workflows/shared-ci.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (8 step(s)). Re-run the script on a platform release.
@@ -200,7 +200,10 @@ jobs:
           if [ ! -f package.json ]; then
             echo "No package.json found, skipping npm install"
           elif [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps
+            # Install declared peers first: Nuxt 4.7 imports rolldown but declares it
+            # only as a peer, and --legacy-peer-deps skips peers entirely. Fall back
+            # to the legacy resolver only when the strict tree has a peer conflict.
+            npm ci || npm ci --legacy-peer-deps
           elif [ -f yarn.lock ]; then
             yarn install --frozen-lockfile
           else
@@ -211,6 +214,68 @@ jobs:
         shell: bash
         run: python -m pip install -e ".[dev]"
 
+      # Lists the files a PR (or a PR branch dispatched by the PR queue) changes
+      # vs the base branch, so test-command can scope itself (this repository's
+      # Run-Tests.ps1 maps them to test categories). Unset on schedule and on a
+      # dispatch on the base branch, meaning "test everything". A test-command
+      # that ignores CI_CHANGED_FILES still runs in full.
+      #
+      # `langs` scopes the linters and setup below the same way: a space-separated
+      # set of workflows, js, py, ansible and rust, or "all" when there is no base
+      # to compare with or shared tooling changed. It is exported to setup-extra
+      # and test-command as CI_LANGS, so a caller can skip heavy setup as well.
+      - name: List changed files
+        id: changed
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
+          QUEUE_BASE: ${{ github.event.repository.default_branch || 'main' }}
+          CALLER_WORKFLOW: ${{ github.workflow_ref }}
+        run: |
+          set -uo pipefail
+          range=""
+          if [ "$EVENT_NAME" = "pull_request" ] && git rev-parse -q --verify "origin/${BASE_REF}" >/dev/null; then
+            range="origin/${BASE_REF}...HEAD"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/$QUEUE_BASE" ] \
+            && git rev-parse -q --verify "origin/$QUEUE_BASE" >/dev/null; then
+            range="origin/$QUEUE_BASE...HEAD"
+          fi
+          list="$RUNNER_TEMP/changed-files.txt"
+          if [ -z "$range" ] || ! git diff --name-only "$range" > "$list"; then
+            echo "no comparable base: tests and linters run in full"
+            echo "langs=all" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed in $range: $(wc -l < "$list") file(s)"
+          echo "path=$list" >> "$GITHUB_OUTPUT"
+
+          # The caller workflow's own file, e.g. .github/workflows/code-quality.yml.
+          caller=${CALLER_WORKFLOW#*/*/}
+          caller=${caller%@*}
+          langs=""
+          add() { case " $langs " in *" $1 "*) ;; *) langs="$langs $1" ;; esac; }
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              # Shared tooling: anything may depend on it.
+              package.json | package-lock.json | pyproject.toml | .github/ci/* | .github/actions/* \
+                | .github/workflows/shared-ci.yml | "$caller")
+                langs=" all"; break ;;
+            esac
+            case "$f" in .github/*) add workflows ;; esac
+            case "$f" in
+              *.js | *.mjs | *.cjs | *.ts | *.tsx | *.mts | *.cts | eslint.config.* | .nvmrc) add js ;;
+              *.py | .python-version) add py ;;
+              *.rs | Cargo.toml | Cargo.lock | */Cargo.toml | */Cargo.lock) add rust ;;
+            esac
+            case "$f" in linux/AppSuite/Ansible/* | .ansible-lint | */.ansible-lint) add ansible ;; esac
+          done < "$list"
+          langs="${langs# }"
+          echo "linter scope: ${langs:-none}"
+          echo "langs=$langs" >> "$GITHUB_OUTPUT"
+
       - name: Extra setup
         if: inputs.setup-extra != ''
         shell: bash
@@ -219,6 +284,8 @@ jobs:
         run: eval "$INPUTS_SETUP_EXTRA"
         env:
           INPUTS_SETUP_EXTRA: ${{ inputs.setup-extra }}
+          CI_CHANGED_FILES: ${{ steps.changed.outputs.path }}
+          CI_LANGS: ${{ steps.changed.outputs.langs }}
 
       - name: Install Playwright browsers
         if: inputs.playwright-browsers != ''
@@ -235,7 +302,8 @@ jobs:
       # skipped; a skipped job here reports "skipped", which satisfies a required
       # check (skipping the caller job instead would leave it unreported).
       - name: Actionlint (GitHub Actions syntax)
-        if: needs.runners.outputs.dependabot == '' || needs.runners.outputs.dependabot == 'github_actions'
+        if: >-
+          (needs.runners.outputs.dependabot == '' || needs.runners.outputs.dependabot == 'github_actions') && (contains(format(' {0} ', steps.changed.outputs.langs), ' workflows ') || steps.changed.outputs.langs == 'all')
         shell: bash
         run: |
           # Native binary, no Docker. Self-hosted runners get it from
@@ -243,13 +311,16 @@ jobs:
           # pinned release outside the workspace so the lint tree stays clean.
           export PATH="$PATH:/usr/local/bin"
           if ! command -v actionlint >/dev/null 2>&1; then
-            bash <(curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7 "$RUNNER_TEMP"
+            # renovate: datasource=github-releases depName=rhysd/actionlint
+            ACTIONLINT_VERSION=1.7.7
+            bash <(curl -sSfL --retry 5 --retry-all-errors --retry-delay 5 "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/scripts/download-actionlint.bash") "$ACTIONLINT_VERSION" "$RUNNER_TEMP"
             export PATH="$RUNNER_TEMP:$PATH"
           fi
           actionlint -color
 
       - name: Zizmor (workflow security analysis)
-        if: needs.runners.outputs.dependabot == '' || needs.runners.outputs.dependabot == 'github_actions'
+        if: >-
+          (needs.runners.outputs.dependabot == '' || needs.runners.outputs.dependabot == 'github_actions') && (contains(format(' {0} ', steps.changed.outputs.langs), ' workflows ') || steps.changed.outputs.langs == 'all')
         shell: bash
         run: |
           # Self-hosted Debian runners mark system Python externally-managed
@@ -275,9 +346,11 @@ jobs:
       # retries and a checksum, ahead of them on PATH; their own failed download
       # then lands in an empty dir and this copy is used.
       - name: Install reviewdog
-        if: (inputs.enable-eslint || inputs.enable-ruff) && needs.runners.outputs.dependabot == ''
+        if: >-
+          needs.runners.outputs.dependabot == '' && ((inputs.enable-eslint && (contains(format(' {0} ', steps.changed.outputs.langs), ' js ') || steps.changed.outputs.langs == 'all')) || (inputs.enable-ruff && (contains(format(' {0} ', steps.changed.outputs.langs), ' py ') || steps.changed.outputs.langs == 'all')))
         shell: bash
         env:
+          # renovate: datasource=github-releases depName=reviewdog/reviewdog
           RD_VERSION: "0.21.3"
         run: |
           case "$(uname -m)" in
@@ -297,7 +370,7 @@ jobs:
           echo "$DIR" >> "$GITHUB_PATH"
 
       - name: ESLint with Reviewdog
-        if: inputs.enable-eslint && needs.runners.outputs.dependabot == ''
+        if: inputs.enable-eslint && needs.runners.outputs.dependabot == '' && (contains(format(' {0} ', steps.changed.outputs.langs), ' js ') || steps.changed.outputs.langs == 'all')
         uses: reviewdog/action-eslint@6dad10dc50476699ad1ddbbb19bf55d36f311a39 # v1.37.0
         # Self-hosted hosts harden /tmp as a noexec tmpfs. The action builds its
         # TEMP_PATH with mktemp -d, which honors TMPDIR; without this override the
@@ -315,7 +388,7 @@ jobs:
       # container image build failures. Spelling is covered by gap-linting.
 
       - name: Ruff Python lint with Reviewdog
-        if: inputs.enable-ruff && needs.runners.outputs.dependabot == ''
+        if: inputs.enable-ruff && needs.runners.outputs.dependabot == '' && (contains(format(' {0} ', steps.changed.outputs.langs), ' py ') || steps.changed.outputs.langs == 'all')
         uses: benny123tw/action-ruff@226d241bdf7205e6e048f1407d21bd69a64b7298 # v1.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -328,36 +401,6 @@ jobs:
           # reports only lines the PR adds, so the review comments are unchanged.
           changed_files: "false"
 
-      # Lists the files a PR (or a PR branch dispatched by the PR queue) changes
-      # vs the base branch, so test-command can scope itself (this repository's
-      # Run-Tests.ps1 maps them to test categories). Unset on schedule and on a
-      # dispatch on the base branch, meaning "test everything". A test-command
-      # that ignores CI_CHANGED_FILES still runs in full.
-      - name: List changed files
-        id: changed
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          REF: ${{ github.ref }}
-          QUEUE_BASE: ${{ github.event.repository.default_branch || 'main' }}
-        run: |
-          set -uo pipefail
-          range=""
-          if [ "$EVENT_NAME" = "pull_request" ] && git rev-parse -q --verify "origin/${BASE_REF}" >/dev/null; then
-            range="origin/${BASE_REF}...HEAD"
-          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REF" != "refs/heads/$QUEUE_BASE" ] \
-            && git rev-parse -q --verify "origin/$QUEUE_BASE" >/dev/null; then
-            range="origin/$QUEUE_BASE...HEAD"
-          fi
-          list="$RUNNER_TEMP/changed-files.txt"
-          if [ -n "$range" ] && git diff --name-only "$range" > "$list"; then
-            echo "changed in $range: $(wc -l < "$list") file(s)"
-            echo "path=$list" >> "$GITHUB_OUTPUT"
-          else
-            echo "no comparable base: tests run in full"
-          fi
-
       - name: Run tests
         shell: bash
         working-directory: ${{ inputs.working-directory }}
@@ -365,6 +408,7 @@ jobs:
         env:
           INPUTS_TEST_COMMAND: ${{ inputs.test-command }}
           CI_CHANGED_FILES: ${{ steps.changed.outputs.path }}
+          CI_LANGS: ${{ steps.changed.outputs.langs }}
 
   secrets-scan:
     # Skipped for a Dependabot update (see the lint job): it changes manifests only.
@@ -813,9 +857,10 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # Same scope rule as the lint job's test scoping: on a PR (or a PR branch
-      # the queue dispatches) codespell reads only the changed files and Checkov
-      # runs only when an IaC-shaped file changed. Schedule and dispatch on the
-      # base branch scan the whole tree.
+      # the queue dispatches) codespell reads only the changed files, markdownlint
+      # runs only when Markdown (or its config) changed, jscpd only when source
+      # code changed, and Checkov only when an IaC-shaped file changed. Schedule
+      # and dispatch on the base branch scan the whole tree with every tool.
       - name: Scope to changed files
         id: scope
         shell: bash
@@ -836,10 +881,20 @@ jobs:
           list="$RUNNER_TEMP/gap-changed-files.txt"
           if [ -z "$range" ] || ! git diff --name-only --diff-filter=d "$range" > "$list"; then
             echo "full scan: no comparable base"
-            { echo "files="; echo "checkov=true"; } >> "$GITHUB_OUTPUT"
+            { echo "files="; echo "checkov=true"; echo "md=true"; echo "code=true"; } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "files=$list" >> "$GITHUB_OUTPUT"
+          # Tool configs count as a change to what they check.
+          if grep -qiE '\.md$|(^|/)\.markdownlint' "$list"; then md=true; else md=false; fi
+          # jscpd: any source file. Its ignore list skips Markdown and JSON, and
+          # documents, images and data have nothing to duplicate.
+          if grep -viE '\.(md|json|txt|wiki|drawio|png|jpe?g|gif|svg|ico|webp|pdf|csv|lock)$' "$list" | grep -q .; then
+            code=true
+          else
+            code=false
+          fi
+          { echo "md=$md"; echo "code=$code"; } >> "$GITHUB_OUTPUT"
           # Checkov frameworks here: terraform, github_actions, kubernetes, ansible,
           # cloudformation/arm/bicep (yaml/json), dockerfile; plus its own config.
           if grep -qiE '\.(tf|tf\.json|hcl|ya?ml|json|bicep)$|(^|/)(Docker|Container)file|^\.github/linters/\.checkov' "$list"; then
@@ -867,6 +922,7 @@ jobs:
           fi
 
       - name: markdownlint
+        if: steps.scope.outputs.md != 'false'
         uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
         with:
           config: ${{ steps.cfg.outputs.markdownlint }}
@@ -875,14 +931,15 @@ jobs:
             .github/**/*.md
 
       - name: Setup Node.js
-        if: always()
+        if: always() && steps.scope.outputs.code != 'false'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ${{ steps.cfg.outputs.nvmrc }}
           node-version: ${{ steps.cfg.outputs.nvmrc == '' && inputs.node-version || '' }}
 
+      # Still the whole tree: a duplicate is between a changed file and any other.
       - name: jscpd (copy/paste detection)
-        if: always()
+        if: always() && steps.scope.outputs.code != 'false'
         shell: bash
         env:
           JSCPD_CFG: ${{ steps.cfg.outputs.jscpd }}
