@@ -84,7 +84,7 @@ tools/sync_shared.py       copies shared/app/ into the apps (--check: fail when 
                            cleanup-packages.yaml (deletes ghcr packages no app uses anymore,
                            and keeps only the newest 3 releases),
                            codeql.yml (static analysis of the Python, the panel script and the workflows),
-                           scan-images.yaml (Trivy scan of the published images, weekly and after each publish)
+                           scan-images.yaml (Trivy scan of the published images, weekly and of each app as it is published)
 .github/dependabot.yml     weekly updates for actions, base images and CI tools
 requirements-dev.txt       pinned CI tools and test libraries (pip install -r requirements-dev.txt)
 SECURITY.md                what the apps are trusted with, and how to report a problem
@@ -115,7 +115,7 @@ python -m unittest discover -s network-firewall-manager/tests
 
 **s6 layout:** keep the service in `rootfs/etc/s6-overlay/s6-rc.d/<app>/` and register it with an empty file at `rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/<app>`. Never create `s6-rc.d/user`; s6-overlay warns about it at startup.
 
-**Pull requests:** CI lints the app configs, runs ruff and every app's tests, checks the s6 layout, runs CodeQL, and builds every changed app for aarch64 and amd64. Every GitHub Action is pinned to a commit and the base image to a digest; Dependabot proposes the updates.
+**Pull requests:** CI lints the config of every changed app, runs ruff and every app's tests, checks the s6 layout, runs CodeQL, and builds every changed app for aarch64 and amd64. Every GitHub Action is pinned to a commit and the base image to a digest; Dependabot proposes the updates.
 
 **Merges to `main`:**
 

@@ -17,9 +17,11 @@ TNB Usage Checker tracks Malaysian **TNB** electricity for one or more accounts.
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **TNB Usage Checker**.
 3. Open the **Configuration** tab, set up your accounts (below), then **Start** the app.
 4. Open **TNB Usage** from the sidebar to see the panel.
@@ -172,11 +174,13 @@ Account and settings switches are saved into the app options, so they also show 
 There is also one shared entity: `binary_sensor.tnb_holiday_today`.
 
 **Billing cycles:**
+
 - Each cycle follows the account's `billing_start_day`.
 - Finished cycles are archived, and the last 12 are kept.
 - NEM excess is carried forward.
 
 **Energy sensor safeguards:**
+
 - A meter that resets is re-baselined automatically.
 - Unrealistic jumps (more than 10 kWh per 5 minutes) are ignored.
 
@@ -218,6 +222,7 @@ TNB domestic tariff for Peninsular Malaysia, valid 1 July 2025 to 31 December 20
 | NEM | Exports are credited at the off-peak energy rate plus capacity plus network, up to the import charges. Any excess is carried forward. |
 
 **ToU:**
+
 - Weekdays 14:00-22:00 count as peak. Readings that cross a boundary are split by time.
 - Weekends and public holidays count as off-peak.
 - Fixed-date holidays are built in. Lunar holidays come from `calendarific_api_key` or the `extra_holidays` list.
@@ -263,6 +268,7 @@ When a myTNB sync fails and when it recovers, the app notifies every phone that 
 ## Credits
 
 Inspired by:
+
 - [feiming/homeassistant-MyTNB](https://github.com/feiming/homeassistant-MyTNB), for the myTNB login flow and statistics import
 - [salihinsaealal/home-assistant-tnb-calculator](https://github.com/salihinsaealal/home-assistant-tnb-calculator), for the tariff, ToU, holidays, spike guard and predictions
 - [zubir2k/HomeAssistantTNB](https://github.com/zubir2k/HomeAssistantTNB), the original bill template

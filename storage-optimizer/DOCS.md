@@ -7,9 +7,11 @@ Nothing is cleaned unless you press a button or switch on the automatic clean-up
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **HA Storage Optimizer** and **Start** it. No configuration is needed.
 3. Open **Storage Optimizer** from the sidebar. Only administrators see it.
 
@@ -63,6 +65,7 @@ Shows the size of `home-assistant_v2.db` and its write-ahead log.
 - **Purge and repack** also rewrites the database so the file shrinks.
 
 About the repack:
+
 - Home Assistant needs free space about the size of the database while it works. On a nearly full disk it can fail.
 - History is not recorded until it is done.
 - A large database can take longer than the five minutes the Supervisor waits for Home Assistant's answer. The app does not rely on that answer. It watches the size of the database and reports the result in the **Activity** card once the size has stopped changing: how much was freed, or that nothing changed.

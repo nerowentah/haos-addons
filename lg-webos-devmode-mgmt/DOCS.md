@@ -7,9 +7,11 @@ LG webOS Developer Mode sessions expire: after up to 1000 hours on current TVs, 
 ### From the repository (recommended)
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **LG webOS DevMode Mgmt**.
 3. Add your TV in the Configuration tab (below), then **Start** the app.
 
@@ -114,7 +116,7 @@ sessions:
     media_player: media_player.living_room_tv
 ```
 
-**Set-up**
+### Set-up
 
 1. Give the TV a fixed IP address and enter it as `host`.
 2. Enter the `passphrase`: the code at the bottom-left of the Developer Mode app.
@@ -128,13 +130,13 @@ It has to be the **private** key. A public key (one line starting with `ssh-rsa`
 
 The TV issues a new key and passphrase when Developer Mode is switched on again. Upload or paste the new key then, or switch Key Server on once.
 
-**When the token is read**
+### When the token is read
 
 - Before each scheduled renewal, if the TV is reachable.
 - About 20 seconds after `media_player` turns on (and at app start, if the TV is on). If the TV does not answer yet, the app tries twice more.
 - When you press **Check TV now** on the TV's card.
 
-**What happens next**
+### What happens next
 
 | The TV holds | The app |
 | --- | --- |
@@ -146,7 +148,7 @@ The TV issues a new key and passphrase when Developer Mode is switched on again.
 
 Inside an LG maintenance window the token is still read and compared, but LG is not asked.
 
-**Security**
+### Security
 
 - The SSH key lets its holder open a restricted shell on the TV. The app keeps it in its private data folder exactly as the TV sends it, encrypted with the passphrase. It is never stored decrypted, and the passphrase is never put on a command line.
 - An uploaded key lives only in that data folder. A key in the `private_key` option is also kept in the Supervisor's stored options, which the Supervisor does not encrypt, so prefer the upload or `!secret`.
@@ -232,6 +234,7 @@ When a renewal fails after all retries, LG no longer accepts a TV's token, or a 
 ## Credits
 
 Inspired by:
+
 - [dyarfaradj/homeassistant-addons](https://github.com/dyarfaradj/homeassistant-addons) and the [community thread](https://community.home-assistant.io/t/lg-dev-session-auto-renewal-addon/939012)
 - the REST method from [SR-Lut3t1um/Webos-renew-dev](https://github.com/SR-Lut3t1um/Webos-renew-dev)
 - multi-token scheduling from [LucifersCircle/webOS-Token-Refresh](https://github.com/LucifersCircle/webOS-Token-Refresh)

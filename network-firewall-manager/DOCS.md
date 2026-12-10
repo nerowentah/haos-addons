@@ -5,9 +5,11 @@ Home Assistant shows you its integrations, but not which ports the host is liste
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **Network Firewall Manager** and **Start** it. No configuration is needed.
 3. Open **Network Firewall** from the sidebar. Only administrators see it.
 

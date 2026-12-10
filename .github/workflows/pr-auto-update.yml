@@ -5,6 +5,11 @@ name: PR Auto-Update
 # it starts fires `workflow_run` here when it completes and the next PR is
 # served at once. `push` covers a manual merge; the schedule is a slow last
 # resort (GitHub runs it every 8-12 h, not every 30 min).
+#
+# Only the workflows that report required checks wake or are dispatched by the
+# queue: CodeQL is not required, so it runs on a PR's own pushes and on main
+# but not again on each queue update. Runs on main (publish, CodeQL baseline,
+# schedules) serve no PR and are ignored; a merge is covered by `push`.
 on:
   push:
     branches: [main]
@@ -15,8 +20,9 @@ on:
   # out nothing and reads no artifacts: it only calls gh with CI_LIFECYCLE_PAT, and a
   # workflow_run event never carries secrets to fork code.
   workflow_run:
-    workflows: [Code Quality, Builder, CodeQL]
+    workflows: [Code Quality, Builder]
     types: [completed]
+    branches-ignore: [main]
 
 concurrency:
   group: ${{ github.workflow }}
@@ -36,6 +42,6 @@ jobs:
       statuses: read
     uses: ./.github/workflows/shared-pr-auto-update.yml
     with:
-      dispatch-workflows: code-quality.yml builder.yaml codeql.yml
+      dispatch-workflows: code-quality.yml builder.yaml
     secrets:
       queue-token: ${{ secrets.CI_LIFECYCLE_PAT }}

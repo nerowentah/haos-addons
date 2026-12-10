@@ -15,9 +15,11 @@ It uses the public **Quick Payment** page at ranhillsaj.com.my, which needs no l
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **Ranhill SAJ Bill Checker**.
 3. Open the **Configuration** tab, add your accounts (below), then **Start** the app.
 4. Open **SAJ Water** from the sidebar to see the panel.

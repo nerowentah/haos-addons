@@ -12,9 +12,11 @@ The app is derived from [homeassistant-apps/app-cloudflared](https://github.com/
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **Cloudflare Tunnel** and **Start** it.
 3. Open **Cloudflare Tunnel** from the sidebar (only administrators see it) and follow one of the two setups below.
 
@@ -127,9 +129,11 @@ Set `geoip_allowed_countries` (and optionally `geoip_blocked_countries`) to two-
 1. Open [Cloudflare Zero Trust](https://one.dash.cloudflare.com/) with the Cloudflare account that holds your domain.
 2. Go to **Networks → Tunnels** and click **Create a tunnel**, choose **Cloudflared** and name it.
 3. Cloudflare shows a connector installation command with a long token, for example:
-   ```
+
+   ```text
    cloudflared service install eyJhIjoi...
    ```
+
    In the panel's **Set up** card choose **Paste tunnel token** and paste it (the whole command works too), or put just the `eyJhIjoi...` part into this app's **tunnel_token** option (Configuration tab). You can skip the rest of Cloudflare's instructions; this app is the connector.
 4. In the tunnel's **Public Hostname** tab, add how you reach Home Assistant, for example `home.example.com` → `http://homeassistant:8123`.
 5. Optionally set `external_hostname` to that hostname, so the panel links to it and checks that it answers.
