@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
 # .github/workflows/shared-runner-setup.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -32,10 +32,10 @@ on:
       # label so untrusted code never reaches the persistent runner. push/schedule/
       # dispatch/release are trusted; pull_request only when the head is same-repo AND
       # the author is an OWNER/MEMBER/COLLABORATOR, or when a maintainer has applied
-      # the safe-to-test label, or the author is dependabot[bot] or renovate[bot] on a
+      # the safe-to-test label, or the author is dependabot[bot] on a
       # same-repo branch (dependabot also via pull_request_target for the auto-approve
-      # job, which runs no PR-controlled code). Fork PRs are never trusted. Both bots
-      # open PRs as apps, so their author_association is always NONE and they would
+      # job, which runs no PR-controlled code). Fork PRs are never trusted. Dependabot
+      # opens PRs as an app, so its author_association is always NONE and it would
       # otherwise never reach a runner at all. safe-to-test is the same opt-in
       # code-quality.yml honours for running the job; the label has to be on the PR
       # when the commit is pushed, since workflows no longer trigger on `labeled`. pull_request_target is
@@ -50,7 +50,7 @@ on:
         value: ${{ jobs.resolve.outputs.windows-runner }}
       dependabot:
         description: >-
-          The Dependabot ecosystem (npm_and_yarn, pip, github_actions, ...) when this run tests a Dependabot update, else empty. Set for a pull_request authored by dependabot[bot], or the PR queue's GITHUB_TOKEN dispatch on a dependabot/ branch; a person's own dependabot/* branch is not one, so it still runs in full.
+          The Dependabot ecosystem (npm_and_yarn, pip, github_actions, ...) when this run tests a Dependabot update, else empty. Set for a pull_request authored by dependabot[bot], or the PR queue's dispatch on a dependabot/ branch; a person's own dependabot/* branch is not one, so it still runs in full.
         value: ${{ jobs.resolve.outputs.dependabot }}
 
 permissions:
@@ -61,12 +61,12 @@ jobs:
     # A reusable workflow must contain a job, so this one only reports the resolution
     # in the step summary. It lands on the same label the caller's Linux jobs use, so
     # an untrusted event is routed to the hosted label rather than the persistent runner.
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || contains(fromJSON('["dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login))) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]') }}
     timeout-minutes: 5
     outputs:
       dependabot: ${{ steps.dependabot.outputs.ecosystem }}
-      linux-runner: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || contains(fromJSON('["dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login))) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]' }}
-      windows-runner: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || contains(fromJSON('["dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login))) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-windows != '' && inputs.labels-windows || vars.SELF_HOSTED_WIN || '["self-hosted", "Windows"]') || '["windows-latest"]' }}
+      linux-runner: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]' }}
+      windows-runner: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-windows != '' && inputs.labels-windows || vars.SELF_HOSTED_WIN || '["self-hosted", "Windows"]') || '["windows-latest"]' }}
     steps:
       - name: Detect a Dependabot update
         id: dependabot
@@ -99,8 +99,8 @@ jobs:
 
       - name: Report resolved runners
         env:
-          LINUX_RUNNER: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || contains(fromJSON('["dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login))) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]' }}
-          WINDOWS_RUNNER: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || contains(fromJSON('["dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login))) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-windows != '' && inputs.labels-windows || vars.SELF_HOSTED_WIN || '["self-hosted", "Windows"]') || '["windows-latest"]' }}
+          LINUX_RUNNER: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]' }}
+          WINDOWS_RUNNER: ${{ (contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (inputs.labels-windows != '' && inputs.labels-windows || vars.SELF_HOSTED_WIN || '["self-hosted", "Windows"]') || '["windows-latest"]' }}
         run: |
           {
             echo "### Runner selection"

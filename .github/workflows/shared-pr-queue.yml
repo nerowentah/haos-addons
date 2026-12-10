@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
 # .github/workflows/shared-pr-queue.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -45,7 +45,7 @@ name: Shared PR Queue Gate
 # Non-queued PRs (drafts, forks, Dependabot majors without auto-merge) always run.
 # So do PRs labeled queue-blocked: shared-pr-auto-update.yml took them out of the
 # line because they could not merge (merge conflicts, failed checks on an
-# up-to-date head, or a workflow-file update GITHUB_TOKEN may not make), and a
+# up-to-date head, or a workflow-file update CI_LIFECYCLE_PAT may not make), and a
 # fix pushed to one must get CI at once. It rejoins in number order when its
 # head changes or the reason clears.
 #
@@ -60,12 +60,6 @@ name: Shared PR Queue Gate
 
 on:
   workflow_call:
-    inputs:
-      dispatch-workflows:
-        type: string
-        required: false
-        default: code-quality.yml
-        description: Space-separated workflows the queue dispatches (kept for caller compatibility).
     outputs:
       defer:
         description: "'true' when this run's CI should be left to the PR queue"
@@ -88,7 +82,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !github.event.repository.private }}
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

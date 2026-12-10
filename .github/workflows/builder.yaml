@@ -30,8 +30,6 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/shared-pr-queue.yml
-    with:
-      dispatch-workflows: code-quality.yml builder.yaml codeql.yml
 
   builder:
     needs: queue

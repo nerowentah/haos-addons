@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -27,6 +28,13 @@ class SyncTest(unittest.TestCase):
     def test_codeql_skips_exactly_the_copies(self) -> None:
         config = (REPO / ".github" / "codeql" / "codeql-config.yml").read_text(encoding="utf-8")
         ignored = re.findall(r'^  - "\*\*/rootfs/app/(.+)"$', config, re.MULTILINE)
+        self.assertEqual(sorted(ignored), sorted(sync_shared.SHARED))
+
+    def test_jscpd_skips_exactly_the_copies(self) -> None:
+        # The byte-identical copies would otherwise count as duplication once per app.
+        config = json.loads((REPO / ".github" / "linters" / ".jscpd.json").read_text(encoding="utf-8"))
+        prefix = "**/rootfs/app/"
+        ignored = [path.removeprefix(prefix) for path in config["ignore"] if path.startswith(prefix)]
         self.assertEqual(sorted(ignored), sorted(sync_shared.SHARED))
 
     def test_every_app_gets_the_panel(self) -> None:
