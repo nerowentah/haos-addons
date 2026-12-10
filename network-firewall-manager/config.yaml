@@ -1,5 +1,5 @@
 name: "Network Firewall Manager"
-version: "0.1.0"
+version: "0.1.1"
 slug: "network_firewall_manager"
 description: >-
   See which ports your Home Assistant OS host listens on, which connections

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- **Security:** rebuilt with the Alpine security updates the earlier image missed (OpenSSL 3.5.10, Python 3.14.11, SQLite 3.54.1). Nothing else changes.
+
 ## 0.3.0
 
 - **Revoke tokens** (opt-in, option `allow_revoke`): backs up the auth store, stops Home Assistant, removes the chosen tokens, starts it again, and restores the backup if it does not come back. Needs the Supervisor `manager` role and read-write access to the configuration folder.

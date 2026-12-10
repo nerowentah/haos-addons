@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.17
+
+- **Security:** rebuilt with the Alpine security updates the earlier image missed (Python 3.14.11, SQLite 3.54.1). Nothing else changes.
+
 ## 0.2.16
 
 - Rebuilt on the current Alpine packages (busybox 1.37.0-r32, CVE-2026-140044).

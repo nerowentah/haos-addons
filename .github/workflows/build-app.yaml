@@ -95,10 +95,22 @@ jobs:
         with:
           persist-credentials: false
 
+      # The build caches layers (GitHub Actions cache and the :latest image), and a
+      # rebuild of the same version would reuse the cached `apk upgrade` layer with
+      # the packages of its first build. Each Dockerfile declares ARG APK_REFRESH just
+      # before that RUN, so a new date re-runs it and later layers follow.
+      - name: Set the apk refresh key
+        id: refresh
+        run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: Build image
         uses: home-assistant/builder/actions/build-image@7412f0023ea9b6e58e8bb5059f1660f51376f49a # 2026.09.0
         with:
           arch: ${{ matrix.arch }}
+          build-args: |
+            APK_REFRESH=${{ steps.refresh.outputs.date }}
+          # One cache per app: they all share the default per-arch scope otherwise.
+          cache-gha-scope: ${{ inputs.app }}
           container-registry-password: ${{ secrets.GITHUB_TOKEN }}
           context: "./${{ inputs.app }}"
           # Keyless Sigstore signing (Fulcio + Rekor) of every pushed image.
