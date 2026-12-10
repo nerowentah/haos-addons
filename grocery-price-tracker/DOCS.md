@@ -5,9 +5,11 @@ This app tracks what your groceries cost across Malaysian and Singapore supermar
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **Grocery Price Tracker**.
 3. In **Configuration**, set `postcode_my` and/or `postcode_sg`. Leave out the country you don't shop in.
 4. **Start** the app and open **Grocery Prices** from the sidebar. Only administrators see it.

@@ -2,12 +2,11 @@ name: Builder
 
 # PRs and PR-queue dispatches build without publishing (`builder`; its
 # "builder / Initialize builds" check is required). A push to main builds and
-# publishes (`publish`), and so does the weekly schedule: it rebuilds every app
-# so the images pick up Alpine security fixes between releases. Both grant
-# packages/id-token write because build-app.yaml declares them, but only
-# `publish` passes publish: true; fork PRs get a read-only token from GitHub
-# regardless. retry-signing.yaml and
-# scan-images.yaml follow this workflow by name.
+# publishes (`publish`). Both grant packages/id-token write because
+# build-app.yaml declares them, but only `publish` passes publish: true; fork PRs
+# get a read-only token from GitHub regardless. After a publish, `scan` runs
+# scan-images.yaml on the apps just published (part of this run, not a
+# separate workflow_run). retry-signing.yaml follows this workflow by name.
 on:
   pull_request:
     branches: [main]
@@ -58,3 +57,13 @@ jobs:
     uses: ./.github/workflows/builder-jobs.yaml
     with:
       publish: true
+
+  scan:
+    needs: publish
+    if: needs.publish.outputs.changed == 'true'
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/scan-images.yaml
+    with:
+      apps: ${{ needs.publish.outputs.changed_apps }}

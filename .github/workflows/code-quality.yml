@@ -91,28 +91,45 @@ jobs:
             echo "::error::$app does not register its service in rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/"; exit 1; }
         done
 
-  # Not required: the Home Assistant app linter, one job per app.
+  # Not required: the Home Assistant app linter, one job per app whose folder
+  # changed (every app on the schedule, on a dispatch on main, or when this
+  # file changes). A PR that touches no app runs no linter job.
   find-apps:
     name: Find apps
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      apps: ${{ steps.apps.outputs.addons_list }}
+      changed: ${{ steps.filter.outputs.changed }}
+      apps: ${{ steps.filter.outputs.changed_apps }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full history: the changed files are read from git.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Find app directories
         id: apps
         uses: home-assistant/actions/helpers/find-addons@9e9565e68f5a70d874202871f4c4064d23814235 # master, 2026-10-26
 
+      - name: Filter changed apps
+        id: filter
+        env:
+          APPS: ${{ steps.apps.outputs.addons }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          REF: ${{ github.ref }}
+          MONITORED: ""
+          ALL_IF: '^\.github/workflows/code-quality\.yml$'
+        run: bash .github/scripts/changed-apps.sh
+
   app-config:
     name: App config ${{ matrix.app }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: find-apps
+    if: needs.find-apps.outputs.changed == 'true'
     strategy:
       fail-fast: false
       matrix:

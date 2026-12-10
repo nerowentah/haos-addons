@@ -1,7 +1,8 @@
 name: Scan images
 
-# Trivy scan of the published :latest images: weekly, after each publish
-# (so fixed findings close right away) and on demand. Two scans per image:
+# Trivy scan of the published :latest images: weekly, on demand, and from
+# builder.yaml right after a publish (only the apps it published, so fixed
+# findings close right away). Two scans per image:
 #   1. the image itself: Alpine packages and anything Trivy finds on its own;
 #   2. the Python distributions inside it, listed by .github/scripts/pylibs_sbom.py.
 #      Trivy leaves out Python modules installed by apk, so without this list
@@ -13,25 +14,58 @@ on:
   schedule:
     - cron: "17 5 * * 3"
   workflow_dispatch:
-  workflow_run: # zizmor: ignore[dangerous-triggers] - scans published images only; runs after a successful push-to-main Builder run of this repository (gated below), checks out the default branch
-    workflows:
-      - Builder
-    types:
-      - completed
-    branches:
-      - main
+  workflow_call:
+    inputs:
+      apps:
+        description: JSON list of app folders to scan; empty scans every app.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  targets:
+    name: List images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: List each app and the image its config.yaml names
+        id: list
+        env:
+          APPS: ${{ inputs.apps }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${APPS}" ]]; then
+            mapfile -t apps < <(jq -r '.[]' <<< "${APPS}")
+          else
+            mapfile -t apps < <(for f in */config.yaml; do dirname "$f"; done)
+          fi
+          entries=()
+          for app in "${apps[@]}"; do
+            image=$(sed -nE 's/^image:[[:space:]]*"?([^"[:space:]]+)"?.*/\1/p' "${app}/config.yaml" | head -n 1)
+            if [[ -z "${image}" ]]; then
+              echo "::error::${app}/config.yaml names no image"; exit 1
+            fi
+            entries+=("$(jq -nc --arg app "${app}" --arg image "${image}" '{app: $app, image: $image}')")
+          done
+          matrix=$(printf '%s\n' "${entries[@]}" | jq -sc '{include: .}')
+          echo "${matrix}"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+
   scan:
     name: Scan ${{ matrix.app }}
-    # After a Builder run: only when it published from main and succeeded.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule') && github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.full_name == github.repository)
+    needs: targets
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -39,29 +73,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      matrix:
-        # app folder and the image its config.yaml names.
-        include:
-          - app: token-manager
-            image: ghcr.io/nerowentah/token-manager
-          - app: cloudflare-tunnel
-            image: ghcr.io/nerowentah/cloudflare-tunnel
-          - app: grocery-price-tracker
-            image: ghcr.io/nerowentah/grocery-price-tracker
-          - app: lg-webos-devmode-mgmt
-            image: ghcr.io/nerowentah/lg-webos-auto-renew
-          - app: mobile-device-manager
-            image: ghcr.io/nerowentah/mobile-device-manager
-          - app: network-firewall-manager
-            image: ghcr.io/nerowentah/network-firewall-manager
-          - app: ranhill-saj-bill-checker
-            image: ghcr.io/nerowentah/ranhill-saj-bill-checker
-          - app: ssl-cert-manager
-            image: ghcr.io/nerowentah/ssl-cert-manager
-          - app: storage-optimizer
-            image: ghcr.io/nerowentah/storage-optimizer
-          - app: tnb-usage-checker
-            image: ghcr.io/nerowentah/power-tnb
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     env:
       IMAGE: ${{ matrix.image }}:latest
       APP: ${{ matrix.app }}

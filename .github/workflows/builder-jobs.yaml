@@ -13,6 +13,13 @@ on:
         required: false
         default: false
         description: Push, sign and publish the images (push to main only).
+    outputs:
+      changed:
+        description: Whether any app was built.
+        value: ${{ jobs.init.outputs.changed }}
+      changed_apps:
+        description: JSON list of the apps that were built.
+        value: ${{ jobs.init.outputs.changed_apps }}
 
 permissions:
   contents: read
@@ -47,50 +54,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           REF: ${{ github.ref }}
-        run: |
-          # Pull request: HEAD is the merge commit, its first parent is the base branch.
-          # Dispatch on a PR branch (the PR queue): the branch's own changes since it
-          # left main. Push: everything since the previous tip of the branch. When no
-          # base is known (first push, force push, dispatch on main) the list stays
-          # empty and every app is built.
-          # The weekly schedule has no base either: it rebuilds every app.
-          base=""
-          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
-            base="HEAD^1"
-          elif [[ "${EVENT_NAME}" == "workflow_dispatch" && "${REF}" != "refs/heads/main" ]]; then
-            base=$(git merge-base origin/main HEAD 2>/dev/null || true)
-          else
-            base="${BEFORE}"
-          fi
-          CHANGED_FILES=""
-          if [[ -n "${base}" ]] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            CHANGED_FILES=$(git diff --name-only "${base}" HEAD | paste -sd " " -)
-          fi
-          echo "Changed files: ${CHANGED_FILES:-(unknown, building every app)}"
-          changed_apps=()
-          if [[ -z "${CHANGED_FILES}" ]]; then
-            # shellcheck disable=SC2206 # APPS is a space-separated list
-            changed_apps=(${APPS})
-          # If the workflow files themselves changed, rebuild all apps
-          elif [[ "${CHANGED_FILES}" =~ .github/workflows/(builder|builder-jobs|build-app)\.yaml ]]; then
-            # shellcheck disable=SC2206
-            changed_apps=(${APPS})
-          else
-            for app in ${APPS}; do
-              for file in ${MONITORED_FILES}; do
-                if [[ "${CHANGED_FILES}" =~ ${app}/${file} ]]; then
-                  changed_apps+=("${app}")
-                  break
-                fi
-              done
-            done
-          fi
-          if [[ ${#changed_apps[@]} -gt 0 ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "changed_apps=$(jq -nc '$ARGS.positional' --args "${changed_apps[@]}")" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
+          MONITORED: ${{ env.MONITORED_FILES }}
+          # A change to the build logic rebuilds every app, but only to test it
+          # (PR, queue dispatch). Publishing on main never re-pushes an app whose
+          # own files did not change. builder.yaml only wires the jobs: an edit
+          # to it builds nothing extra.
+          ALL_IF: ${{ !inputs.publish && '^\.github/workflows/(builder-jobs|build-app)\.yaml$' || '' }}
+        run: bash .github/scripts/changed-apps.sh
 
   build-app:
     name: Build ${{ matrix.app }}
