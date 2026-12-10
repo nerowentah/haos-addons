@@ -1,7 +1,8 @@
 # CodeQL analyses the shared modules once, in shared/app. The copies in the apps
 # are byte-identical (tools/sync_shared.py --check runs in CI), so analysing them
 # again would only repeat every finding once per app.
-# Keep this list equal to SHARED in tools/sync_shared.py (shared/tests/test_sync.py checks it).
+# Keep this list equal to SHARED in tools/sync_shared.py and to the copies in
+# .github/linters/.jscpd.json (shared/tests/test_sync.py checks both).
 paths-ignore:
   - "**/rootfs/app/webui.py"
   - "**/rootfs/app/web/index.html"
