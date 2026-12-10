@@ -53,6 +53,7 @@ jobs:
           # left main. Push: everything since the previous tip of the branch. When no
           # base is known (first push, force push, dispatch on main) the list stays
           # empty and every app is built.
+          # The weekly schedule has no base either: it rebuilds every app.
           base=""
           if [[ "${EVENT_NAME}" == "pull_request" ]]; then
             base="HEAD^1"

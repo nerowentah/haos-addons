@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.2
+
+- **Security:** rebuilt with the Alpine security updates the earlier image missed (Python 3.14.11, SQLite 3.54.1). Nothing else changes.
+
 ## 1.14.1
 
 - **The TV card shows how the TV was read and whether the Companion is connected.** New lines: **Read via** (Companion or SSH) and **Companion** (Connected, Not reachable or Secret refused). With `app_secret` set, the app now tells the Companion about once a minute that Home Assistant is here (`GET /v1/ping`, which reads no token), so the TV's own status screen can show **Connected** with this server's address. A refused secret stops the pings until the option changes.

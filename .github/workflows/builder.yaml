@@ -2,9 +2,11 @@ name: Builder
 
 # PRs and PR-queue dispatches build without publishing (`builder`; its
 # "builder / Initialize builds" check is required). A push to main builds and
-# publishes (`publish`). Both grant packages/id-token write because
-# build-app.yaml declares them, but only `publish` passes publish: true; fork PRs
-# get a read-only token from GitHub regardless. retry-signing.yaml and
+# publishes (`publish`), and so does the weekly schedule: it rebuilds every app
+# so the images pick up Alpine security fixes between releases. Both grant
+# packages/id-token write because build-app.yaml declares them, but only
+# `publish` passes publish: true; fork PRs get a read-only token from GitHub
+# regardless. retry-signing.yaml and
 # scan-images.yaml follow this workflow by name.
 on:
   pull_request:
@@ -12,6 +14,9 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  schedule:
+    # Wednesdays, an hour before the weekly image scan (scan-images.yaml).
+    - cron: "17 4 * * 3"
   workflow_dispatch:
 
 concurrency:
@@ -25,7 +30,7 @@ permissions:
 
 jobs:
   queue:
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && github.event_name != 'schedule'
     permissions:
       contents: read
       pull-requests: read
@@ -45,7 +50,7 @@ jobs:
       publish: false
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write

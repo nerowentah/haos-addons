@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5
+
+- **Security:** rebuilt with the Alpine security updates the earlier image missed (OpenSSL 3.5.10, Python 3.14.11, SQLite 3.54.1). Nothing else changes.
+
 ## 0.5.4
 
 - **Lower memory use.** cloudflared now starts with a soft Go memory limit (`GOMEMLIMIT=48MiB`, `GOGC=50`), so it collects garbage sooner and returns memory to the system. It is a soft limit: cloudflared is never stopped for exceeding it.

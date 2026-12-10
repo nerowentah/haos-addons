@@ -11,8 +11,11 @@ ARG BUILD_ARCH
 # The base image ships Bash but not always Python; python3 only needs the
 # stdlib for this add-on, so no pip packages are required.
 # apk upgrade: the security fixes Alpine published after the base image was built.
+# APK_REFRESH (the build date, set by build-app.yaml) changes this layer's cache key,
+# so a rebuild never reuses a cached layer that still holds the old packages.
 # tempio (a Go template tool in the base image) is not used by this app.
 # openssh-client: reads the session token from the TV (what ares-novacom does).
+ARG APK_REFRESH
 RUN apk upgrade --no-cache \
     && apk add --no-cache \
         python3 \

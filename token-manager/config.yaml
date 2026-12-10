@@ -1,5 +1,5 @@
 name: "Token Manager"
-version: "0.3.0"
+version: "0.3.1"
 slug: "token_manager"
 description: >-
   Every Home Assistant user's long-lived access tokens (API keys) in one

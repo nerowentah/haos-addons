@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- **Security:** rebuilt with the Alpine security updates the earlier image missed (OpenSSL 3.5.10, Python 3.14.11, SQLite 3.54.1). Nothing else changes.
+
 ## 0.2.0
 
 - **Named, least-privilege API token.** The Add a certificate card has **Name the API token** and **Create API token**. The link opens Cloudflare's token page with your name and only Zone → Zone → Read, Zone → DNS → Edit and Zone → SSL and Certificates → Edit ticked; you pick the one zone there. No account or organization access is needed. The app still never asks for, or stores, anything more powerful.
