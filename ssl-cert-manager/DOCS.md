@@ -14,9 +14,11 @@ On top of that it can:
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **SSL Cert Manager** and **Start** it.
 3. Open **SSL Certificates** from the sidebar (only administrators see it).
 

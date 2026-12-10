@@ -5,9 +5,11 @@ Every phone or tablet you sign in to with the Home Assistant **Companion app** b
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **Mobile Device Manager** and **Start** it. No configuration is needed.
 3. Open **Mobile Devices** from the sidebar. Only administrators see it.
 
@@ -35,6 +37,7 @@ Changes made in the Configuration tab are picked up within about 30 seconds. You
 ### Overview
 
 The overview shows:
+
 - how many devices there are
 - how many are stale, duplicated, not loaded or in use
 - the last and next scan
@@ -56,18 +59,21 @@ It also has a **Rescan now** button.
 | **Ignored** | Excluded from stale warnings. |
 
 **Stats:**
+
 - **Last seen:** the newest report from any of the device's sensors.
 - **Battery**
 - **Notify service:** for example `mobile_app_pixel_9`.
 - **Used by:** how many linked items there are.
 
 **Linked items** list everything that still depends on the phone:
+
 - automations, scripts and scenes that use the **device or its sensors** (as triggers, conditions or targets)
 - automations and scripts that **send notifications** to its `notify.mobile_app_*` service
 
 **Edit** opens the item's editor in Home Assistant, inside the same window. Items written in YAML can't be edited in the UI. For those, the button opens the automation or script list, and you change them in your configuration files.
 
 **Buttons:**
+
 - **Open device:** the Home Assistant device page.
 - **Ignore / Unignore:** exclude the device from stale warnings, or include it again.
 - **Remove:** see below.
@@ -77,6 +83,7 @@ It also has a **Rescan now** button.
 **Remove** is only available when the device has **no linked items**. If anything still uses it, the button is disabled and the card says what to edit first. There is no way to force it.
 
 When you press **Remove**:
+
 1. The app asks you to confirm.
 2. It re-checks the device against Home Assistant right before removing it. If something started using the device in the meantime, the removal is refused, with the list of items.
 3. It deletes the device's Companion app registration. This removes the device and all of its entities from Home Assistant.

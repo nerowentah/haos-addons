@@ -5,9 +5,11 @@ A **long-lived access token** is Home Assistant's API key. Anyone can create one
 ## Installation
 
 1. Go to **Settings → Apps → App store**, open **⋮ → Repositories** and add:
-   ```
+
+   ```text
    https://github.com/nerowentah/haos-addons
    ```
+
 2. Install **Token Manager** and **Start** it. No configuration is needed.
 3. Open **Tokens** from the sidebar. Only administrators see it.
 
@@ -33,6 +35,7 @@ Changes made in the Configuration tab are picked up within about 30 seconds. You
 ### Overview
 
 The overview shows:
+
 - how many users and keys there are
 - how many keys are unreviewed or suspicious
 - how many keys need attention (flagged and not approved)
@@ -44,6 +47,7 @@ The overview shows:
 ### One section per user
 
 Owners and administrators come first, and deactivated users come last. The **user card** shows:
+
 - the username, role (Owner, Administrator, User or Read-only), and whether the user is active or local only
 - how many keys and sessions the user has
 - **Open People**, which opens **Settings → People**
@@ -55,6 +59,7 @@ Owners and administrators come first, and deactivated users come last. The **use
 **Badge:** the review state, **Unreviewed**, **Approved** or **Suspicious**.
 
 **Stats:**
+
 - **Created**
 - **Last used**
 - **Last IP:** the address it was last used from
@@ -73,6 +78,7 @@ Owners and administrators come first, and deactivated users come last. The **use
 | Admin rights | The user is an owner or administrator, so the key can do anything. Informational only. |
 
 **Buttons:**
+
 - **Approve:** you know who uses the key and why.
 - **Suspicious:** you don't recognise it. The card then shows how to revoke it.
 - **Reset:** back to Unreviewed.
@@ -82,6 +88,7 @@ Owners and administrators come first, and deactivated users come last. The **use
 ### Revoking a key
 
 Home Assistant has no API that lets an app or another administrator delete someone else's key. By default this app stays read-only. To revoke a key by hand:
+
 - **The key's owner** opens **Profile → Security → Long-lived access tokens** and deletes it.
 - **An administrator** can deactivate or delete the user in **Settings → People**. A deactivated user's keys stop working at once.
 
@@ -101,6 +108,7 @@ Switch on **Show login sessions** to list each user's browser and Companion app 
 ## How it works
 
 Home Assistant keeps users and tokens in `/config/.storage/auth`. Its API only lists the keys of the user who asks, and an app talks to Home Assistant as the Supervisor, not as you. So the app reads that file directly:
+
 - The configuration folder is mapped read-write and the app has the Supervisor `manager` role, but it only reads `.storage/auth` unless you switch on **Allow revoking**. Revoking writes a backup to `/data/backups` (last 5 kept), stops Core, removes only the tokens you chose (never system tokens), starts Core, and restores the backup if Core doesn't come back.
 - Only these fields are kept:
   - users: name, role, active
