@@ -33,8 +33,6 @@ jobs:
       contents: read
       pull-requests: read
     uses: ./.github/workflows/shared-pr-queue.yml
-    with:
-      dispatch-workflows: code-quality.yml builder.yaml codeql.yml
 
   shared-ci:
     needs: queue
@@ -48,7 +46,7 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository &&
       (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) ||
       contains(github.event.pull_request.labels.*.name, 'safe-to-test') ||
-      contains(fromJSON('["dependabot[bot]","renovate[bot]"]'), github.event.pull_request.user.login))))
+      github.event.pull_request.user.login == 'dependabot[bot]')))
     permissions:
       contents: read
       actions: read

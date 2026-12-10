@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
 # .github/workflows/shared-red-run-audit.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -32,11 +32,6 @@ name: Shared Red Run Audit
 on:
   workflow_call:
     inputs:
-      label:
-        type: string
-        required: false
-        default: ci-audit
-        description: Label for the audit issue; created when missing.
       runbook:
         type: string
         required: false
@@ -56,11 +51,17 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Harden Runner
+        if: ${{ !github.event.repository.private }}
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
       - name: Find unexplained non-success runs
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          AUDIT_LABEL: ${{ inputs.label }}
+          AUDIT_LABEL: ci-audit
           RUNBOOK: ${{ inputs.runbook }}
         run: |
           set -euo pipefail
@@ -128,6 +129,6 @@ jobs:
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$REPO" --body-file body.md
           else
-            gh label create "$label" --repo "$REPO" --color B60205               --description "Unexplained red CI runs" 2>/dev/null || true
+            gh label create "$label" --repo "$REPO" --color B60205 --description "Unexplained red CI runs" 2>/dev/null || true
             gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file body.md
           fi

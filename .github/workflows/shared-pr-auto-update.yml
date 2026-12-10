@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.0.0 (b0265d80e319037c8babcef5312011384d59119e)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -40,7 +40,7 @@ name: Shared PR Auto-Update
 # dispatched run's check runs land on the head SHA, but GitHub leaves
 # workflow_dispatch suites out of a PR's checks: they neither satisfy the
 # ruleset's required checks nor appear in statusCheckRollup (2026-11-28:
-# nexusweb #111, toolbox #209 and url-unshortener #110 stayed BLOCKED with green
+# three consumers' PRs stayed BLOCKED with green
 # dispatches). So once the run finishes, the queue copies each "<caller> / <job>"
 # result to the head as a commit status of the same name, linking to the run; a
 # status counts for both, and auto-merge completes. The dispatched workflows are
@@ -67,7 +67,7 @@ name: Shared PR Auto-Update
 # shared-pr-queue.yml (opened while an older queued PR was open, or pushed while
 # behind the base). Order is strict: only the OLDEST queued PR is served. It is
 # updated when behind the base and dispatched when its head has no
-# `sentinel-check` check (default "shared-ci / lint", i.e. its CI was deferred);
+# "shared-ci / lint" check (i.e. its CI was deferred);
 # otherwise the queue waits - for its running checks or its merge - and never
 # skips a healthy PR. A front PR that cannot merge as it stands is taken out of
 # the line instead of holding up every newer PR, as GitHub's merge queue drops a
@@ -94,11 +94,6 @@ on:
         required: false
         default: code-quality.yml
         description: Space-separated workflow files that report the required checks; each needs workflow_dispatch.
-      sentinel-check:
-        type: string
-        required: false
-        default: shared-ci / lint
-        description: A required check name whose absence on a PR head means its CI never ran (deferred).
     secrets:
       queue-token:
         required: true
@@ -134,7 +129,7 @@ jobs:
     steps:
       - name: Harden Runner
         if: ${{ !github.event.repository.private }}
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -143,7 +138,7 @@ jobs:
         env:
           BASE: ${{ github.event.repository.default_branch || 'main' }}
           OWNER: ${{ github.repository_owner }}
-          SENTINEL: ${{ inputs.sentinel-check }}
+          SENTINEL: shared-ci / lint
           DISPATCH_WORKFLOWS: ${{ inputs.dispatch-workflows }}
           BLOCK_LABEL: queue-blocked
         run: |
