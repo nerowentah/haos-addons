@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.2.0 (2cda41d19803181f55b1f613819967c5f2d434eb)
 # .github/workflows/shared-pr-queue.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -70,9 +70,13 @@ permissions:
 
 jobs:
   gate:
-    # Hosted, no checkout: gh and jq only, and it must not wait for (or hold)
-    # the self-hosted runner it is trying to save.
-    runs-on: ubuntu-latest
+    # No checkout: gh and jq only, so it must not wait for (or hold) the
+    # self-hosted runner it is trying to save. Private repositories use the
+    # 1-CPU ubuntu-slim ($0.002/min, a third of ubuntu-latest), or the
+    # self-hosted runner once CI_HOSTED_BUDGET is 'exhausted': GitHub stops hosted
+    # jobs at the plan's included usage, and every PR's CI waits on this job.
+    # Public repositories run hosted for free.
+    runs-on: ${{ github.event.repository.private && (vars.CI_HOSTED_BUDGET == 'exhausted' && fromJSON(vars.SELF_HOSTED || '["self-hosted", "Linux"]') || 'ubuntu-slim') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read # compare API (behind_by)

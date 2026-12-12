@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.2.0 (2cda41d19803181f55b1f613819967c5f2d434eb)
 # .github/workflows/shared-ci.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (12 step(s)). Re-run the script on a platform release.
@@ -106,7 +106,7 @@ on:
         type: boolean
         required: false
         default: false
-        description: Run secrets-scan and gap-linting on ubuntu-latest instead of the resolved runner, so they run in parallel with lint (costs hosted minutes on a private repository).
+        description: Run secrets-scan and gap-linting on ubuntu-latest instead of the resolved runner, so they run in parallel with lint (costs hosted minutes on a private repository; ignored there while CI_HOSTED_BUDGET is 'exhausted').
 
 permissions:
   contents: read
@@ -1403,7 +1403,7 @@ jobs:
     # Skipped for a Dependabot update (see the lint job): it changes manifests only.
     if: needs.runners.outputs.dependabot == ''
     needs: runners
-    runs-on: ${{ fromJSON(inputs.hosted-aux-jobs && '["ubuntu-latest"]' || needs.runners.outputs.linux-runner) }}
+    runs-on: ${{ fromJSON(inputs.hosted-aux-jobs && !(github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted') && '["ubuntu-latest"]' || needs.runners.outputs.linux-runner) }}
     timeout-minutes: 60
     steps:
       - name: Harden Runner
@@ -3776,7 +3776,7 @@ jobs:
   gap-linting:
     if: inputs.enable-gap-linting && needs.runners.outputs.dependabot == ''
     needs: runners
-    runs-on: ${{ fromJSON(inputs.hosted-aux-jobs && '["ubuntu-latest"]' || needs.runners.outputs.linux-runner) }}
+    runs-on: ${{ fromJSON(inputs.hosted-aux-jobs && !(github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted') && '["ubuntu-latest"]' || needs.runners.outputs.linux-runner) }}
     timeout-minutes: 60
     permissions:
       contents: read

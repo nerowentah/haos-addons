@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.2.0 (2cda41d19803181f55b1f613819967c5f2d434eb)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -57,7 +57,9 @@ name: Shared PR Auto-Update
 # Someone else (a session using the owner's token, the "Update branch" button)
 # may update the same PR in the same second; update-branch then answers 422
 # ("expected head sha didn't match"). That is treated as "updated": the queue
-# re-reads the head and carries on instead of failing.
+# re-reads the head and carries on instead of failing. A PR closed or merged
+# meanwhile is skipped, and update-branch's "merge conflict" answer blocks the PR
+# like a DIRTY one, since the list's mergeStateStatus can lag behind.
 #
 # The update is a merge from main into the PR branch. Auto-merge squashes, so
 # history on main stays linear; a rebase update would rewrite the branch, and
@@ -105,9 +107,11 @@ permissions:
 
 jobs:
   update:
-    # Hosted, no checkout: the job only calls gh and jq, and running 48 times a
-    # day it should not hold the self-hosted runner (same as red-run-audit.yml).
-    runs-on: ubuntu-latest
+    # No checkout: the job only calls gh and jq, and running after every CI
+    # completion it should not hold the self-hosted runner. ubuntu-slim on private
+    # repositories, self-hosted once CI_HOSTED_BUDGET is 'exhausted' (see the
+    # budget job below and shared-pr-queue.yml's gate).
+    runs-on: ${{ github.event.repository.private && (vars.CI_HOSTED_BUDGET == 'exhausted' && fromJSON(vars.SELF_HOSTED || '["self-hosted", "Linux"]') || 'ubuntu-slim') || 'ubuntu-latest' }}
     timeout-minutes: 10
     # Two tokens. CI_LIFECYCLE_PAT (GH_TOKEN) makes every call that writes or starts
     # something, so its runs fire workflow_run and are never held for approval.
@@ -292,7 +296,13 @@ jobs:
             fi
             if [ "$head" != "$bsha" ]; then unblock "$n" "its head changed"; continue; fi
             case "$kind" in
-              dirty) [ "$(jq -r '.mergeStateStatus' <<<"$pr")" != DIRTY ] && unblock "$n" "no more merge conflicts" ;;
+              # UNKNOWN: GitHub has not computed mergeability yet. A PR blocked by
+              # update-branch's conflict answer (not DIRTY in the list) would
+              # otherwise rejoin, fail the update again and get a second comment.
+              dirty)
+                ms=$(jq -r '.mergeStateStatus' <<<"$pr")
+                [ "$ms" != DIRTY ] && [ "$ms" != UNKNOWN ] && unblock "$n" "no more merge conflicts"
+                ;;
               red)
                 [ -z "$(running_ci "$head")" ] && [ "$(mirror_dispatch "$head")" -gt 0 ] && pr=$(reread "$n")
                 [ -z "$(red_checks "$pr")" ] && unblock "$n" "its failed checks were re-run green"
@@ -392,6 +402,22 @@ jobs:
                   echo "PR #$number's branch is gone (merged or closed meanwhile); moving on."
                   continue 2
                 fi
+                # Closed or merged after the list was read while its branch stays:
+                # GitHub then answers 422 "merge conflict between base and head"
+                # (2026-12-11: #538, #547 and #556 were closed while being served,
+                # and each run failed). Re-read the state before trusting the error.
+                state=$(gh pr view "$number" --repo "$REPO" --json state --jq .state) || state=""
+                if [ "$state" = CLOSED ] || [ "$state" = MERGED ]; then
+                  echo "PR #$number was ${state,,} meanwhile; moving on."
+                  continue 2
+                fi
+                if grep -q 'merge conflict between base and head' <<<"$out"; then
+                  # A real conflict the list did not show yet: GitHub computes
+                  # mergeability lazily after the base moves, so it still read
+                  # BEHIND, BLOCKED or UNKNOWN (2026-12-09 #501, 2026-12-02 #465).
+                  block "$number" dirty "$sha" "it has merge conflicts with \`$BASE\`"
+                  continue 2
+                fi
                 if ! grep -q 'expected head sha' <<<"$out"; then
                   echo "::error::update-branch failed for PR #$number: $out"
                   exit 1
@@ -443,3 +469,96 @@ jobs:
             exit 0
           done
           echo "No open queued PRs."
+
+  # Hosted-budget guard. The plan's included Actions usage is a monthly dollar
+  # amount (Pro: $18), and at the limit GitHub stops every hosted job of the
+  # account's private repositories ("recent account payments have failed or your
+  # spending limit needs to be increased", 2026-12-11) - the gate and update jobs
+  # every PR's CI needs included. This job reads the month's billing usage with
+  # the queue token and sets this repository's CI_HOSTED_BUDGET variable:
+  # 'exhausted' once the private repositories' hosted spend reaches
+  # CI_HOSTED_THRESHOLD_PCT (95) % of CI_HOSTED_LIMIT_USD (18), or once anything
+  # is billed beyond the included usage; otherwise 'ok'. Jobs read the variable
+  # when their run starts: shared-runner-setup.yml then gives trusted events the
+  # self-hosted labels, and the light jobs (gate, update, red-run audit) move from
+  # ubuntu-slim to the self-hosted runner. A new month starts again at $0, so the
+  # first run in it sets 'ok' back.
+  #
+  # Always self-hosted, so it still runs while hosted jobs are stopped, and only in
+  # private repositories: public ones run hosted for free and have no self-hosted
+  # runner. It runs whenever the queue does (every CI completion, push to the
+  # base, dispatch) - whenever usage can have grown; the schedule alone fires only
+  # every 8-12 h. Each repository manages only its own variable, so repositories
+  # with different thresholds cannot undo each other. Fails open: when an API call
+  # fails it warns and leaves the variable as it is. Usage is account-wide, so it
+  # also counts private repositories that are not on this platform. While the
+  # self-hosted runner is busy or down, this run (and so the next queue run, which
+  # waits for it) waits too; a trusted PR's CI needs that runner anyway.
+  #
+  # The queue token needs two permissions for this on top of the queue's own:
+  # Plan (account, read) for the usage report and Variables (repository, read and
+  # write). Force a mode with the thresholds: CI_HOSTED_THRESHOLD_PCT=0 keeps the
+  # repository self-hosted, a large one keeps it hosted.
+  budget:
+    if: github.event.repository.private
+    runs-on: ${{ fromJSON(vars.SELF_HOSTED || '["self-hosted", "Linux"]') }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.queue-token }}
+      OWNER: ${{ github.repository_owner }}
+      REPO: ${{ github.repository }}
+      CURRENT: ${{ vars.CI_HOSTED_BUDGET }}
+      LIMIT_USD: ${{ vars.CI_HOSTED_LIMIT_USD || '18' }}
+      THRESHOLD_PCT: ${{ vars.CI_HOSTED_THRESHOLD_PCT || '95' }}
+    steps:
+      - name: Route hosted jobs to self-hosted near the included-usage limit
+        shell: bash
+        run: |
+          set -euo pipefail
+          keep() {
+            echo "::warning title=Hosted CI budget::$1; CI_HOSTED_BUDGET stays '${CURRENT:-unset}'."
+            exit 0
+          }
+          num='^[0-9]+([.][0-9]+)?$'
+          [[ "$LIMIT_USD" =~ $num && "$THRESHOLD_PCT" =~ $num ]] ||
+            keep "CI_HOSTED_LIMIT_USD ('$LIMIT_USD') and CI_HOSTED_THRESHOLD_PCT ('$THRESHOLD_PCT') must be numbers"
+          [ -n "$GH_TOKEN" ] || keep "the queue token is missing"
+
+          # Public repositories run hosted for free: their minutes never count.
+          public=$(gh api --paginate "users/$OWNER/repos?type=owner&per_page=100" \
+            --jq '.[] | select(.private | not) | .name') || keep "could not list $OWNER's public repositories"
+          pub=$(grep -E '^[A-Za-z0-9._-]+$' <<<"$public" | sed 's/.*/"&"/' | paste -sd, - || true)
+
+          # The included usage is applied as a discount, so grossAmount is the
+          # spend against it and netAmount stays 0 until it runs out.
+          year=$(date -u +%Y)
+          month=$((10#$(date -u +%m)))
+          usage=$(gh api "users/$OWNER/settings/billing/usage?year=$year&month=$month" --jq "
+            [.usageItems[]? | select(.product == \"actions\" and ((.unitType // \"\") | ascii_downcase) == \"minutes\")] as \$m
+            | ([\$m[] | select(.repositoryName as \$r | [$pub] | map(select(. == \$r)) | length == 0) | .grossAmount] | add // 0) as \$s
+            | ([\$m[] | .netAmount] | add // 0) as \$n
+            | \"\(\$s) \(\$n)\"") ||
+            keep "could not read the billing usage report (the queue token needs Plan: read)"
+          read -r spend net <<<"$usage"
+          [[ "$spend" =~ ^[0-9.eE+-]+$ && "$net" =~ ^[0-9.eE+-]+$ ]] || keep "unexpected billing usage answer '$usage'"
+
+          # Half a cent: the report's float sums leave dust such as 1e-09.
+          want=$(awk -v s="$spend" -v n="$net" -v l="$LIMIT_USD" -v p="$THRESHOLD_PCT" \
+            'BEGIN { print ((s + 0 >= l * p / 100 || n + 0 > 0.005) ? "exhausted" : "ok") }')
+          summary=$(awk -v s="$spend" -v n="$net" -v l="$LIMIT_USD" -v p="$THRESHOLD_PCT" -v y="$year" -v m="$month" \
+            'BEGIN { printf "private hosted Actions spend %d-%02d: $%.2f of $%s included (switch at %s%%), billed beyond it: $%.2f", y, m, s, l, p, n }')
+          echo "$summary -> $want"
+          echo "Hosted CI budget: $summary -> **$want**" >> "$GITHUB_STEP_SUMMARY"
+
+          # No variable means 'ok': nothing to write until the first switch.
+          [ "${CURRENT:-ok}" = "$want" ] && exit 0
+          err=$({ gh api -X PATCH "repos/$REPO/actions/variables/CI_HOSTED_BUDGET" -f name=CI_HOSTED_BUDGET -f value="$want" >/dev/null; } 2>&1) ||
+            err=$({ gh api -X POST "repos/$REPO/actions/variables" -f name=CI_HOSTED_BUDGET -f value="$want" >/dev/null; } 2>&1) ||
+            keep "could not set CI_HOSTED_BUDGET=$want (the queue token needs Variables: write): $err"
+          if [ "$want" = exhausted ]; then
+            echo "::warning title=Hosted CI budget::$summary. This repository's hosted jobs run on the self-hosted runner until the month ends (CI_HOSTED_BUDGET=exhausted)."
+          else
+            echo "::notice title=Hosted CI budget::$summary. Hosted jobs are back on GitHub-hosted runners (CI_HOSTED_BUDGET=ok)."
+          fi
