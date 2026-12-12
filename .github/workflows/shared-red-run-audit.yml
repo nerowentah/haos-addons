@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.1.0 (efc5d60de78ebbbb98796b6bd285c19668a33466)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.2.0 (2cda41d19803181f55b1f613819967c5f2d434eb)
 # .github/workflows/shared-red-run-audit.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -26,8 +26,9 @@ name: Shared Red Run Audit
 # requests (Dependabot auto-approval, say) never runs on the default branch, so
 # its later success can only ever show up on another PR's branch.
 #
-# Runs on a hosted runner with no secrets and no checkout, so it works even when
-# the self-hosted runner is down. Closes the issue once nothing is left.
+# Runs with no secrets and no checkout on a hosted runner, so it works even when
+# the self-hosted runner is down; only once the hosted budget is exhausted does it
+# move to the self-hosted one. Closes the issue once nothing is left.
 
 on:
   workflow_call:
@@ -42,7 +43,9 @@ permissions: {}
 
 jobs:
   audit:
-    runs-on: ubuntu-latest
+    # ubuntu-slim on private repositories, self-hosted once CI_HOSTED_BUDGET is
+    # 'exhausted' (see shared-pr-queue.yml's gate).
+    runs-on: ${{ github.event.repository.private && (vars.CI_HOSTED_BUDGET == 'exhausted' && fromJSON(vars.SELF_HOSTED || '["self-hosted", "Linux"]') || 'ubuntu-slim') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       actions: read
