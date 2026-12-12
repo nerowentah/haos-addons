@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.2.0 (2cda41d19803181f55b1f613819967c5f2d434eb)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.3.0 (1dc2cd9f9193f7fe9619ea3e4edcb6a3f7c1afb1)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -471,49 +471,74 @@ jobs:
           echo "No open queued PRs."
 
   # Hosted-budget guard. The plan's included Actions usage is a monthly dollar
-  # amount (Pro: $18), and at the limit GitHub stops every hosted job of the
-  # account's private repositories ("recent account payments have failed or your
-  # spending limit needs to be increased", 2026-12-11) - the gate and update jobs
-  # every PR's CI needs included. This job reads the month's billing usage with
-  # the queue token and sets this repository's CI_HOSTED_BUDGET variable:
-  # 'exhausted' once the private repositories' hosted spend reaches
-  # CI_HOSTED_THRESHOLD_PCT (95) % of CI_HOSTED_LIMIT_USD (18), or once anything
-  # is billed beyond the included usage; otherwise 'ok'. Jobs read the variable
-  # when their run starts: shared-runner-setup.yml then gives trusted events the
-  # self-hosted labels, and the light jobs (gate, update, red-run audit) move from
-  # ubuntu-slim to the self-hosted runner. A new month starts again at $0, so the
-  # first run in it sets 'ok' back.
+  # amount, and once it is used up GitHub stops every hosted job of the account's
+  # private repositories ("recent account payments have failed or your spending
+  # limit needs to be increased", 2026-12-11) - the gate and update jobs every
+  # PR's CI needs included. This job sets this repository's CI_HOSTED_BUDGET
+  # variable, which jobs read when their run starts: with 'exhausted',
+  # shared-runner-setup.yml gives trusted events the self-hosted labels and the
+  # light jobs (gate, update, red-run audit) move from ubuntu-slim to the
+  # self-hosted runner.
+  #
+  # GitHub has no API for a personal account's allowance or remaining balance
+  # (/users/{u}/settings/billing/actions answers 410, budgets exist only for
+  # organizations, and the usage report discounts public repositories and the
+  # overage alike), so the balance is worked out here. 'exhausted' when any of:
+  #   - GitHub refused one of this repository's hosted jobs for billing this
+  #     month: a failed job with no runner and no steps whose check-run
+  #     annotation is GitHub's billing message. The one authoritative sign.
+  #   - anything is billed beyond the included usage (netAmount);
+  #   - the allowance left is no more than the reserve. Allowance: the plan's
+  #     amount in ACTIONS_INCLUDED_USD, the plan read with the queue token;
+  #     CI_HOSTED_LIMIT_USD overrides it. Spend: the private repositories' gross
+  #     for the calendar month (the allowance resets on the 1st: November 2026
+  #     peaked at $15.66 unblocked, December passed $18 on the 11th). Reserve:
+  #     the largest single day of private spend in the last 7 days, and at least
+  #     (100 - CI_HOSTED_THRESHOLD_PCT) % of the allowance. GitHub's own block
+  #     lags by hours (2026-12-11: $8.96 that day, blocked from 19:26 UTC), so a
+  #     fixed 5 % margin was too thin on a burst day.
+  # Otherwise 'ok'. A new month has no spend and no refusals, so its first run
+  # sets 'ok' back. With an unknown plan and no override only refusals switch.
   #
   # Always self-hosted, so it still runs while hosted jobs are stopped, and only in
   # private repositories: public ones run hosted for free and have no self-hosted
   # runner. It runs whenever the queue does (every CI completion, push to the
   # base, dispatch) - whenever usage can have grown; the schedule alone fires only
   # every 8-12 h. Each repository manages only its own variable, so repositories
-  # with different thresholds cannot undo each other. Fails open: when an API call
+  # with different settings cannot undo each other. Fails open: when an API call
   # fails it warns and leaves the variable as it is. Usage is account-wide, so it
   # also counts private repositories that are not on this platform. While the
   # self-hosted runner is busy or down, this run (and so the next queue run, which
   # waits for it) waits too; a trusted PR's CI needs that runner anyway.
   #
-  # The queue token needs two permissions for this on top of the queue's own:
-  # Plan (account, read) for the usage report and Variables (repository, read and
-  # write). Force a mode with the thresholds: CI_HOSTED_THRESHOLD_PCT=0 keeps the
-  # repository self-hosted, a large one keeps it hosted.
+  # The queue token needs Plan (account, read) for the plan and the usage report
+  # and Variables (repository, read and write); GITHUB_TOKEN reads the job
+  # annotations, which a fine-grained PAT cannot. Force a mode:
+  # CI_HOSTED_THRESHOLD_PCT=0 keeps the repository self-hosted, and a large
+  # CI_HOSTED_LIMIT_USD keeps it hosted until GitHub refuses a job.
   budget:
     if: github.event.repository.private
     runs-on: ${{ fromJSON(vars.SELF_HOSTED || '["self-hosted", "Linux"]') }}
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # this repository's failed runs and their jobs
+      checks: read # those jobs' annotations: GitHub's billing refusal message
     env:
       GH_TOKEN: ${{ secrets.queue-token }}
+      READ_TOKEN: ${{ github.token }}
       OWNER: ${{ github.repository_owner }}
       REPO: ${{ github.repository }}
       CURRENT: ${{ vars.CI_HOSTED_BUDGET }}
-      LIMIT_USD: ${{ vars.CI_HOSTED_LIMIT_USD || '18' }}
+      LIMIT_USD: ${{ vars.CI_HOSTED_LIMIT_USD }}
       THRESHOLD_PCT: ${{ vars.CI_HOSTED_THRESHOLD_PCT || '95' }}
+      # GitHub's published included compute usage per personal plan, in US dollars
+      # a month (docs.github.com/en/billing/concepts/product-billing/github-actions,
+      # checked 2026-12-12). No API returns it. Edit it here when GitHub changes
+      # it; Get-ActionsUsage.ps1 reads this line too.
+      ACTIONS_INCLUDED_USD: '{"free": 12, "pro": 18}'
     steps:
-      - name: Route hosted jobs to self-hosted near the included-usage limit
+      - name: Route hosted jobs to self-hosted before the included usage runs out
         shell: bash
         run: |
           set -euo pipefail
@@ -522,9 +547,26 @@ jobs:
             exit 0
           }
           num='^[0-9]+([.][0-9]+)?$'
-          [[ "$LIMIT_USD" =~ $num && "$THRESHOLD_PCT" =~ $num ]] ||
-            keep "CI_HOSTED_LIMIT_USD ('$LIMIT_USD') and CI_HOSTED_THRESHOLD_PCT ('$THRESHOLD_PCT') must be numbers"
+          [[ "$THRESHOLD_PCT" =~ $num ]] || keep "CI_HOSTED_THRESHOLD_PCT ('$THRESHOLD_PCT') must be a number"
+          [[ -z "$LIMIT_USD" || "$LIMIT_USD" =~ $num ]] || keep "CI_HOSTED_LIMIT_USD ('$LIMIT_USD') must be a number"
           [ -n "$GH_TOKEN" ] || keep "the queue token is missing"
+
+          today=$(date -u +%F)
+          year=${today:0:4}
+          month=$((10#${today:5:2}))
+
+          # Allowance: the override, else the plan's published amount.
+          if [ -n "$LIMIT_USD" ]; then
+            allowance=$LIMIT_USD from="CI_HOSTED_LIMIT_USD"
+          else
+            plan=$(gh api user --jq '.plan.name // ""' 2>/dev/null | tr -cd 'A-Za-z0-9_-' || true)
+            allowance=$(jq -r --arg p "$plan" '.[$p] // "" | tostring' <<<"$ACTIONS_INCLUDED_USD" 2>/dev/null || true)
+            if [[ -n "$plan" && "$allowance" =~ $num ]]; then
+              from="plan $plan"
+            else
+              allowance="" from="plan '${plan:-unreadable}'"
+            fi
+          fi
 
           # Public repositories run hosted for free: their minutes never count.
           public=$(gh api --paginate "users/$OWNER/repos?type=owner&per_page=100" \
@@ -532,23 +574,60 @@ jobs:
           pub=$(grep -E '^[A-Za-z0-9._-]+$' <<<"$public" | sed 's/.*/"&"/' | paste -sd, - || true)
 
           # The included usage is applied as a discount, so grossAmount is the
-          # spend against it and netAmount stays 0 until it runs out.
-          year=$(date -u +%Y)
-          month=$((10#$(date -u +%m)))
+          # spend against it and netAmount stays 0 until it runs out. Items are
+          # per day: the largest private day of the last 7 sizes the reserve.
           usage=$(gh api "users/$OWNER/settings/billing/usage?year=$year&month=$month" --jq "
             [.usageItems[]? | select(.product == \"actions\" and ((.unitType // \"\") | ascii_downcase) == \"minutes\")] as \$m
-            | ([\$m[] | select(.repositoryName as \$r | [$pub] | map(select(. == \$r)) | length == 0) | .grossAmount] | add // 0) as \$s
-            | ([\$m[] | .netAmount] | add // 0) as \$n
-            | \"\(\$s) \(\$n)\"") ||
+            | [\$m[] | select(.repositoryName as \$r | [$pub] | map(select(. == \$r)) | length == 0)] as \$p
+            | (\"$today\" | strptime(\"%Y-%m-%d\") | mktime - 6 * 86400 | strftime(\"%Y-%m-%d\")) as \$since
+            | ([\$p[] | select((.date // \"\")[0:10] >= \$since)] | group_by(.date[0:10])
+              | map({d: .[0].date[0:10], g: (map(.grossAmount) | add)}) | max_by(.g) // {d: \"none\", g: 0}) as \$pk
+            | \"\([\$p[].grossAmount] | add // 0) \([\$m[].netAmount] | add // 0) \(\$pk.g) \(\$pk.d)\"") ||
             keep "could not read the billing usage report (the queue token needs Plan: read)"
-          read -r spend net <<<"$usage"
-          [[ "$spend" =~ ^[0-9.eE+-]+$ && "$net" =~ ^[0-9.eE+-]+$ ]] || keep "unexpected billing usage answer '$usage'"
+          read -r spend net peak peakday <<<"$usage"
+          f='^[0-9.eE+-]+$'
+          [[ "$spend" =~ $f && "$net" =~ $f && "$peak" =~ $f ]] || keep "unexpected billing usage answer '$usage'"
 
           # Half a cent: the report's float sums leave dust such as 1e-09.
-          want=$(awk -v s="$spend" -v n="$net" -v l="$LIMIT_USD" -v p="$THRESHOLD_PCT" \
-            'BEGIN { print ((s + 0 >= l * p / 100 || n + 0 > 0.005) ? "exhausted" : "ok") }')
-          summary=$(awk -v s="$spend" -v n="$net" -v l="$LIMIT_USD" -v p="$THRESHOLD_PCT" -v y="$year" -v m="$month" \
-            'BEGIN { printf "private hosted Actions spend %d-%02d: $%.2f of $%s included (switch at %s%%), billed beyond it: $%.2f", y, m, s, l, p, n }')
+          read -r want reserve <<<"$(awk -v s="$spend" -v n="$net" -v a="$allowance" -v p="$THRESHOLD_PCT" -v k="$peak" 'BEGIN {
+            r = (a == "") ? 0 : a * (100 - p) / 100
+            if (k + 0 > r) r = k + 0
+            printf "%s %.2f\n", (n + 0 > 0.005 || (a != "" && a - s <= r)) ? "exhausted" : "ok", r }')"
+
+          # GitHub's refusals this month, when the numbers still say 'ok'. The run
+          # list is newest first; GitHub's message is only in the annotations.
+          refused="not needed"
+          if [ "$want" = ok ]; then
+            refused=none
+            runs=$(GH_TOKEN=$READ_TOKEN gh api "repos/$REPO/actions/runs?status=failure&created=>=${today:0:8}01&per_page=20" \
+              --jq '.workflow_runs[].id') || { runs="" refused="could not check"; }
+            for run in $runs; do
+              jobs=$(GH_TOKEN=$READ_TOKEN gh api "repos/$REPO/actions/runs/$run/jobs?filter=latest&per_page=100" --jq '
+                .jobs[] | select(.conclusion == "failure" and (.runner_id // 0) == 0 and (.steps | length) == 0
+                  and any(.labels[]; test("^(ubuntu|windows|macos)-"))) | .id') || continue
+              for job in $jobs; do
+                msgs=$(GH_TOKEN=$READ_TOKEN gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message' 2>/dev/null) ||
+                  { refused="could not check"; continue; }
+                if grep -q -E 'spending limit needs to be increased|account payments have failed' <<<"$msgs"; then
+                  refused="job $job" want=exhausted
+                  break 2
+                fi
+              done
+            done
+          fi
+
+          if [ -n "$allowance" ]; then
+            summary=$(awk -v s="$spend" -v n="$net" -v a="$allowance" -v w="$from" -v r="$reserve" -v k="$peak" -v d="$peakday" \
+              -v p="$THRESHOLD_PCT" -v y="$year" -v m="$month" -v x="$refused" 'BEGIN {
+              left = (a - s < 0) ? sprintf("$%.2f over", s - a) : sprintf("$%.2f left", a - s)
+              printf "private hosted Actions spend %d-%02d: $%.2f of $%s included (%s), %s; reserve $%.2f (largest day of the last 7: $%.2f on %s; at least %s%% of the allowance); billed beyond it: $%.2f; GitHub billing refusals this month: %s",
+                y, m, s, a, w, left, r, k, d, 100 - p, n, x }')
+          else
+            summary=$(awk -v s="$spend" -v n="$net" -v w="$from" -v y="$year" -v m="$month" -v x="$refused" 'BEGIN {
+              printf "private hosted Actions spend %d-%02d: $%.2f; allowance unknown (%s is not in ACTIONS_INCLUDED_USD and CI_HOSTED_LIMIT_USD is unset), so only GitHub billing refusals switch it; billed beyond it: $%.2f; refusals this month: %s",
+                y, m, s, w, n, x }')
+            echo "::warning title=Hosted CI budget::$summary"
+          fi
           echo "$summary -> $want"
           echo "Hosted CI budget: $summary -> **$want**" >> "$GITHUB_STEP_SUMMARY"
 
