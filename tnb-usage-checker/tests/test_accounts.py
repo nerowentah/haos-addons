@@ -315,6 +315,7 @@ class KeepAliveClientTest(unittest.TestCase):
         first, last = _FakeConnection.sent[0][2], _FakeConnection.sent[-1][2]
         self.assertIn("User-Agent", [h.split(":")[0] for h in first])  # browser casing, not User-agent
         self.assertIn("DNT: 1", first)
+        self.assertIn("Accept-Language: en-US,en;q=0.9", first)  # the hand-off answers 500 without it
         self.assertIn("Connection: keep-alive", first)
         self.assertIn("Cookie: e3AuthToken=abc", last)
         self.assertFalse(any(h.startswith("Content-Type") for h in last))
