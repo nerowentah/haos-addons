@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.15
+
+- **Fix:** myTNB portal sync failed for every account with "Portal returned HTTP 500". The smart meter portal now rejects the sign-in hand-off unless the browser language header is sent; the app now sends it.
+
 ## 0.5.14
 
 - **Security:** rebuilt with the Alpine security updates the earlier image missed (Python 3.14.11, SQLite 3.54.1). Nothing else changes.
