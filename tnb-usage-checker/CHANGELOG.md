@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.16
+
+- **Clearer portal errors:** an HTTP error now names the sync step and what the code means, for example `Portal step 'handoff' returned HTTP 500 (server error on myTNB's side)`, instead of just `Portal returned HTTP 500`. The DOCS have a table of the codes.
+- **Rate limits:** HTTP 429 shows the new `rate_limited` status, and a `Retry-After` wait from myTNB is respected.
+- **Back-off:** after a portal error the app retries after 30 min, 1 h, 2 h and 4 h, instead of every 30 min all day. After five failures in a row it waits for the next day's first sync (06:00 with the default maintenance window).
+
 ## 0.5.15
 
 - **Fix:** myTNB portal sync failed for every account with "Portal returned HTTP 500". The smart meter portal now rejects the sign-in hand-off unless the browser language header is sent; the app now sends it.

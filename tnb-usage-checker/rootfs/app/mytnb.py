@@ -23,7 +23,8 @@ import urllib.request
 import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 import maintenance
 from redact import Secret
@@ -96,6 +97,21 @@ SESSION_LAG_RETRIES = 3
 SESSION_LAG_DELAY = 2.0
 HTTP_OK = 200
 AUTH_STATUSES = {401, 403}
+HTTP_TOO_MANY_REQUESTS = 429
+HTTP_CLIENT_ERROR = 400
+HTTP_SERVER_ERROR = 500
+MAX_RETRY_AFTER_SECONDS = 24 * 3600
+# What an HTTP error from myTNB most likely means, in the user's terms.
+HTTP_STATUS_MEANINGS = {
+    400: "bad request; the portal may have changed",
+    404: "page not found; the portal may have changed",
+    405: "request not allowed; the portal may have changed",
+    408: "request timed out",
+    429: "too many requests; myTNB is rate limiting",
+    500: "server error on myTNB's side",
+    502: "bad gateway; myTNB is having trouble",
+    504: "gateway timeout; myTNB is slow or down",
+}
 
 
 class MyTnbError(Exception):
@@ -116,6 +132,57 @@ class PortalError(MyTnbError):
 
 class MaintenanceError(PortalError):
     """myTNB answered with a maintenance page or HTTP 503: back off, don't alert."""
+
+
+class HttpStatusError(PortalError):
+    """A portal step answered with an HTTP error status."""
+
+    def __init__(self, status: int, step: str, retry_after: float | None = None) -> None:
+        self.status = status
+        self.step = step
+        self.retry_after = retry_after
+        super().__init__(f"Portal step '{step}' returned HTTP {status} ({describe_status(status)})")
+
+
+class RateLimitError(HttpStatusError):
+    """HTTP 429: myTNB wants fewer requests; ``retry_after`` is its own wait, when it sent one."""
+
+
+def describe_status(status: int) -> str:
+    """Plain meaning of an HTTP error status from myTNB."""
+
+    if status in HTTP_STATUS_MEANINGS:
+        return HTTP_STATUS_MEANINGS[status]
+    if status >= HTTP_SERVER_ERROR:
+        return "server error on myTNB's side"
+    return "request rejected by myTNB"
+
+
+def parse_retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """Seconds to wait from a Retry-After header (seconds or an HTTP date), capped at a day."""
+
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        seconds = float(value)
+    else:
+        try:
+            when = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        seconds = (when - (now or datetime.now(UTC))).total_seconds()
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER_SECONDS)
+
+
+def status_error(status: int, step: str, retry_after: float | None = None) -> HttpStatusError:
+    """The error for an HTTP error status: RateLimitError for 429."""
+
+    if status == HTTP_TOO_MANY_REQUESTS:
+        return RateLimitError(status, step, retry_after)
+    return HttpStatusError(status, step, retry_after)
 
 
 class MeterNotFoundError(MyTnbError):
@@ -153,6 +220,7 @@ class _Response:
     body: str
     content_type: str
     url: str = ""
+    retry_after: float | None = None
 
 
 def set_debug(enabled: bool) -> None:
@@ -296,6 +364,7 @@ class _KeepAliveClient:
                 body=_decode(raw, response.getheader("Content-Encoding")),
                 content_type=response.getheader("Content-Type", ""),
                 url=url,
+                retry_after=parse_retry_after(response.getheader("Retry-After")),
             )
         raise AuthError("Portal is stuck in a login redirect loop")
 
@@ -460,11 +529,11 @@ class MyTnbSession:
         step: str = "request",
     ) -> _Response:
         if not _debugging():
-            return self._send_raw(url, data=data, headers=headers)
+            return self._send_raw(url, data=data, headers=headers, step=step)
         method = "POST" if data is not None else "GET"
         _LOGGER.debug("[%s] %s %s", step, method, _where(url))
         try:
-            response = self._send_raw(url, data=data, headers=headers)
+            response = self._send_raw(url, data=data, headers=headers, step=step)
         except MyTnbError as err:
             _LOGGER.debug("[%s] failed: %s (cause: %s)", step, err, type(err.__cause__).__name__)
             raise
@@ -481,7 +550,12 @@ class MyTnbSession:
         return "; ".join(f"{domain}: {_names(names)}" for domain, names in sorted(by_domain.items())) or "none"
 
     def _send_raw(
-        self, url: str, *, data: dict[str, str] | None = None, headers: dict[str, str] | None = None
+        self,
+        url: str,
+        *,
+        data: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+        step: str = "request",
     ) -> _Response:
         body = urllib.parse.urlencode(data).encode("utf-8") if data is not None else None
         all_headers = {"Accept-Encoding": "gzip, deflate", **(headers or {})}
@@ -500,8 +574,8 @@ class MyTnbSession:
             raise MaintenanceError(f"myTNB is under maintenance ({_where(response.url)} HTTP {response.status})")
         if response.status in AUTH_STATUSES:
             return _Response(status=response.status, body="", content_type="", url=response.url)
-        if response.status >= 400:  # noqa: PLR2004 - HTTP error range
-            raise PortalError(f"Portal returned HTTP {response.status}")
+        if response.status >= HTTP_CLIENT_ERROR:
+            raise status_error(response.status, step, response.retry_after)
         return response
 
     # -- Login ----------------------------------------------------------------

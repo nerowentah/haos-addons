@@ -28,6 +28,7 @@ PORTAL_STATUS = {
     "meter_error": badge("Smart meter not found", "error"),
     "error": badge("Portal error", "warn"),
     "maintenance": badge("TNB maintenance", "warn"),
+    "rate_limited": badge("Rate limited by myTNB", "warn"),
 }
 STATS_STATUS = {
     "ok": "OK",

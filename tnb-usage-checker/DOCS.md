@@ -245,6 +245,20 @@ When a myTNB sync fails and when it recovers, the app notifies every phone that 
 
 - **`maintenance` status (TNB maintenance):** myTNB answered with a maintenance page or HTTP 503 outside your windows. The app keeps the last data, sends no failure alert, and retries after 30 min, then 1 h, 2 h, 4 h, up to 6 h. It returns to the normal schedule after the next successful sync. If this keeps happening at the same time of day, add that time to `maintenance_windows`.
 
+- **`error` and `rate_limited` status (HTTP errors and rate limits):** a step of the portal sync got an HTTP error from myTNB. The log names the step and what the code means, for example `Portal step 'handoff' returned HTTP 500 (server error on myTNB's side)`.
+  - **Retries:** after 30 min, then 1 h, 2 h and 4 h, never longer than `portal_interval_hours`. If the fifth try in a row also fails, the app stops for the day and tries again at the next day's first sync: midnight Malaysia time, or the end of a `maintenance_windows` entry that covers midnight (06:00 by default), plus a few minutes. A successful sync resets this.
+  - **Rate limits:** HTTP 429 shows `rate_limited`. When myTNB sends a `Retry-After` header, the app never retries sooner than that.
+  - **Alerts:** your phones get one failure notification after the third failure in a row, and a "recovered" notification when syncing works again.
+
+  | HTTP code | Meaning | What to do |
+  | --- | --- | --- |
+  | 400, 404, 405 | myTNB rejected the request or the page moved. The portal has probably changed. | Update the app. If the newest version fails too, turn on `debug_login` and open an issue with the log. |
+  | 401, 403 | The session was refused (or blocked by the portal's firewall). | The app logs in again on its own. If it continues, check the password with a browser login. |
+  | 408, 504 | myTNB took too long to answer. | Nothing; the app retries. |
+  | 429 | Too many requests: myTNB is rate limiting. | Nothing; the app waits longer. Raise `portal_interval_hours` if it happens often. |
+  | 500, 502 | Server error on myTNB's side. | Usually temporary. If every sync fails for a day, turn on `debug_login` and look at the last step before the error. |
+  | 503 | Maintenance. | Shown as `maintenance` (above). |
+
 - **What do the `s6-rc` lines in the log mean?** The app runs as an s6-overlay service, the process supervisor built into Home Assistant app images. Only s6 warnings and errors are logged. Older versions printed `legacy-cont-init`, `legacy-services` and `s6-rc.d is empty` on every start. Those came from running without a proper service definition and were harmless. The service is registered in the `user` bundle under `/etc/s6-overlay/user-bundles.d`, so the old `defining user bundles ... is deprecated` line no longer appears.
 - **Icons missing in the app store:** open **⋮ → Check for updates** in the app store. Home Assistant caches app icons per repository refresh.
 
@@ -252,7 +266,7 @@ When a myTNB sync fails and when it recovers, the app notifies every phone that 
   - Check the email and password by logging in to myTNB in a browser.
   - Check that the account has a smart meter and that **View Energy Usage** opens the smartliving dashboard.
   - After an auth error the app waits one full sync interval before trying again, to avoid getting your account locked.
-  - `auth_error` only means myTNB rejected the email or password. A smartliving redirect loop shows `error` instead and retries after 30 minutes.
+  - `auth_error` only means myTNB rejected the email or password. A smartliving redirect loop or an HTTP error shows `error` instead (see below).
 - **`meter_error` status (Smart meter not found):** the login worked, but the smartliving dashboard did not return a meter for this account.
   - Log in at myaccount.mytnb.com.my, open **View Energy Usage** on the account, and copy the address from the browser. It contains `/AccountManagement/SmartMeter/Index/TRIL?caNo=...`.
   - Paste it as the account's `smartmeter_url` and save. You can keep `account_number`.
