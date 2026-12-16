@@ -50,6 +50,22 @@ main {
   padding: 16px 16px 48px;
 }
 
+.page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#exit {
+  flex: none;
+  margin-top: 4px;
+}
+
+#exit[hidden] {
+  display: none;
+}
+
 h1 {
   margin: 4px 0 0;
   font-size: 24px;
