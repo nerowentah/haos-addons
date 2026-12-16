@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.17
+
+- **Exit button.** The panel header has an Exit button that returns to this app's page in Home Assistant.
+
 ## 0.5.16
 
 - **Clearer portal errors:** an HTTP error now names the sync step and what the code means, for example `Portal step 'handoff' returned HTTP 500 (server error on myTNB's side)`, instead of just `Portal returned HTTP 500`. The DOCS have a table of the codes.

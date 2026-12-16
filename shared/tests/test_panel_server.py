@@ -229,6 +229,13 @@ class PanelPageTest(unittest.TestCase):
             self.assertNotIn(blocked, script)
         self.assertIsNone(re.search(r"\bstyle:\s", script), "style attributes are blocked by the CSP; use el.style")
 
+    def test_exit_button_returns_to_the_app_page(self) -> None:
+        page = (APP / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="exit"', page)
+        script = (APP / "web" / "panel.js").read_text(encoding="utf-8")
+        self.assertIn("/hassio/addon/", script)
+        self.assertIn('getElementById("exit")', script)
+
 
 class SecretRefsTest(unittest.TestCase):
     def test_resolve_options_keeps_the_shape(self) -> None:

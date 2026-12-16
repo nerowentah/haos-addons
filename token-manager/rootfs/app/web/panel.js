@@ -145,6 +145,11 @@ function renderSwitch(item) {
 function navigate(path) {
   // Open a Home Assistant page (an automation, a device...) in the main frontend.
   if (typeof path !== "string" || !path.startsWith("/config/")) return;
+  openInFrontend(path);
+}
+
+function openInFrontend(path) {
+  // Same-origin parent: route inside the HA frontend without a reload.
   try {
     const parent = window.parent;
     if (parent !== window) {
@@ -156,6 +161,49 @@ function navigate(path) {
     // Not same-origin: fall through to a full navigation.
   }
   window.top.location.href = path;
+}
+
+const SLUG_RE = /^[a-z0-9_]+$/;
+
+function appSlug() {
+  // The app's full slug, read from the HA frontend URL the panel is embedded in:
+  // /hassio/ingress/<slug> ("Open Web UI") or /<repo>_<name> (the sidebar panel).
+  try {
+    const parts = window.parent.location.pathname.split("/").filter(Boolean);
+    let slug = "";
+    if (parts[0] === "hassio" && parts[1] === "ingress") slug = parts[2] || "";
+    else if (parts.length === 1 && parts[0].includes("_")) slug = parts[0];
+    return SLUG_RE.test(slug) ? slug : "";
+  } catch (_err) {
+    return "";
+  }
+}
+
+function exitPanel() {
+  // Leave the panel for this app's page in Home Assistant; else go back; else HA home.
+  const slug = appSlug();
+  if (slug) {
+    openInFrontend(`/hassio/addon/${slug}/info`);
+    return;
+  }
+  try {
+    if (window.parent.history.length > 1) {
+      window.parent.history.back();
+      return;
+    }
+  } catch (_err) {
+    // Not same-origin: go home instead.
+  }
+  openInFrontend("/");
+}
+
+function setupExit() {
+  const button = document.getElementById("exit");
+  if (!button || window.parent === window) return; // opened on its own: nothing to exit to
+  const icon = mdi("mdi:logout", "btn-icon");
+  if (icon) button.prepend(icon);
+  button.addEventListener("click", exitPanel);
+  button.hidden = false;
 }
 
 function renderExternal(item, iconName) {
@@ -929,6 +977,7 @@ async function refresh(force) {
 
 // Poll only while the panel is visible: a hidden tab or a closed sidebar panel
 // costs neither the browser nor the app anything.
+setupExit();
 syncTheme();
 setInterval(() => document.hidden || syncTheme(), THEME_SYNC_MS);
 refresh(true);

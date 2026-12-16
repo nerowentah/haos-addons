@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.3
+
+- **Exit button.** The panel header has an Exit button that returns to this app's page in Home Assistant.
+
 ## 1.14.2
 
 - **Security:** rebuilt with the Alpine security updates the earlier image missed (Python 3.14.11, SQLite 3.54.1). Nothing else changes.
