@@ -78,6 +78,7 @@ class ScriptedSession(mytnb.MyTnbSession):
         *,
         data: dict[str, str] | None = None,  # noqa: ARG002
         headers: dict[str, str] | None = None,  # noqa: ARG002
+        step: str = "request",  # noqa: ARG002
     ) -> mytnb._Response:
         self.requested.append(url)
         return self.responses.pop(0)

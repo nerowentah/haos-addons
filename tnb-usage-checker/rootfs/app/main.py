@@ -35,6 +35,7 @@ from mytnb import (
     MyTnbError,
     MyTnbSession,
     PortalData,
+    RateLimitError,
     set_debug,
 )
 from store import Store
@@ -68,7 +69,9 @@ LOOP_SECONDS = 60  # longest idle sleep; the loop wakes earlier for due work or 
 MIN_SLEEP_SECONDS = 1
 STORE_SAVE_SECONDS = 60
 PORTAL_WINDOW_DAYS = 30
-PORTAL_RETRY_SECONDS = 30 * 60
+PORTAL_RETRY_SECONDS = 30 * 60  # first retry after a portal error; doubles each time (30 min, 1 h, 2 h, 4 h)
+PORTAL_RETRY_MAX_SECONDS = 6 * 3600
+ERROR_RETRIES_PER_DAY = 4  # then wait for the next day's first sync
 CHART_DAYS = 14  # complete days kept for the panel's daily chart
 METER_RETRY_SECONDS = 3 * 3600  # logged in but no meter: retry sooner than a bad password
 PORTAL_STAGGER_SECONDS = 20
@@ -86,10 +89,22 @@ STATUS_AUTH = "auth_error"
 STATUS_ERROR = "error"
 STATUS_METER = "meter_error"
 STATUS_MAINTENANCE = "maintenance"
+STATUS_RATE_LIMITED = "rate_limited"
 FAILURE_HINTS = {
+    STATUS_RATE_LIMITED: "myTNB is limiting requests; the app waits longer between tries.",
     STATUS_AUTH: "Check the myTNB email and password.",
     STATUS_METER: "Login worked but no smart meter was found: paste the account's View Energy Usage link as smartmeter_url.",
 }
+
+
+def _duration(seconds: float) -> str:
+    """'45 min' or '7 h 30 min' for a log line."""
+
+    minutes = max(int(seconds) // 60, 0)
+    if minutes < 60:  # noqa: PLR2004 - minutes per hour
+        return f"{minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
 
 
 def cycle_start_iso(account: Account, now: datetime) -> str:
@@ -115,6 +130,11 @@ class AccountRuntime:
     failure_notified: bool = False
     missing_entities: set[str] = field(default_factory=set)
     maintenance_backoff: maintenance.Backoff = field(default_factory=maintenance.Backoff)
+    error_backoff: maintenance.Backoff = field(
+        default_factory=lambda: maintenance.Backoff(
+            base_seconds=PORTAL_RETRY_SECONDS, max_seconds=PORTAL_RETRY_MAX_SECONDS
+        )
+    )
 
 
 class App:
@@ -694,15 +714,43 @@ class App:
     def _portal_error(self, runtime: AccountRuntime, err: MyTnbError, interval: int) -> None:
         """Map a portal failure to a status and a retry delay."""
 
-        retry = min(interval, PORTAL_RETRY_SECONDS)
         if isinstance(err, MaintenanceError):
             self._portal_in_maintenance(runtime, str(err))
         elif isinstance(err, CredentialsError):
             self._portal_failed(runtime, STATUS_AUTH, str(err), retry_seconds=interval)
         elif isinstance(err, MeterNotFoundError):
             self._portal_failed(runtime, STATUS_METER, str(err), retry_seconds=min(interval, METER_RETRY_SECONDS))
-        else:  # incl. AuthError: smartliving session flakiness (redirect loops), not the password
-            self._portal_failed(runtime, STATUS_ERROR, str(err), retry_seconds=retry)
+        else:  # HTTP errors, rate limits and smartliving session flakiness (redirect loops), not the password
+            status = STATUS_RATE_LIMITED if isinstance(err, RateLimitError) else STATUS_ERROR
+            self._portal_failed(
+                runtime, status, str(err), retry_seconds=self._error_retry_seconds(runtime, err, interval)
+            )
+
+    def _error_retry_seconds(self, runtime: AccountRuntime, err: MyTnbError, interval: int) -> int:
+        """Back off after each portal error; after ERROR_RETRIES_PER_DAY, wait for the next day's sync."""
+
+        if runtime.error_backoff.attempts >= ERROR_RETRIES_PER_DAY:
+            runtime.error_backoff.reset()
+            now = datetime.now(MYT)
+            resume = self.next_day_sync(now)
+            _LOGGER.warning(
+                "myTNB failed %d times in a row for '%s'; next try at the next day's sync (%s)",
+                ERROR_RETRIES_PER_DAY + 1,
+                runtime.account.name,
+                resume.strftime("%a %H:%M"),
+            )
+            return int((resume - now).total_seconds() + maintenance.resume_jitter_seconds())
+        delay = min(runtime.error_backoff.next_delay(), interval)
+        retry_after = getattr(err, "retry_after", None)
+        if retry_after:  # myTNB said how long to wait: never retry sooner
+            delay = max(delay, retry_after)
+        return int(delay)
+
+    def next_day_sync(self, now: datetime) -> datetime:
+        """Start of tomorrow (Malaysia time), or the end of a maintenance window covering it."""
+
+        midnight = datetime.combine(now.astimezone(MYT).date() + timedelta(days=1), datetime.min.time(), MYT)
+        return self.maintenance_until(midnight) or midnight
 
     def maintenance_until(self, now: datetime | None = None) -> datetime | None:
         """End of the current myTNB maintenance window (Malaysia time), or None outside one."""
@@ -816,6 +864,7 @@ class App:
         runtime.portal_failures = 0
         runtime.failure_notified = False
         runtime.maintenance_backoff.reset()
+        runtime.error_backoff.reset()
         runtime.next_portal = time.monotonic() + interval
         self.publish_state(runtime)
 
@@ -907,14 +956,15 @@ class App:
         runtime.values["portal_status"] = status
         runtime.next_portal = time.monotonic() + retry_seconds
         _LOGGER.error(
-            "Portal sync for '%s' failed (%s): %s; retrying in %d min",
+            "Portal sync for '%s' failed (%s): %s; retrying in %s",
             account.name,
             status,
             reason,
-            retry_seconds // 60,
+            _duration(retry_seconds),
         )
         self.publish_state(runtime)
-        should_notify = status != STATUS_ERROR or runtime.portal_failures >= TRANSIENT_FAILURES_BEFORE_NOTIFY
+        transient = status in (STATUS_ERROR, STATUS_RATE_LIMITED)
+        should_notify = not transient or runtime.portal_failures >= TRANSIENT_FAILURES_BEFORE_NOTIFY
         if should_notify and not runtime.failure_notified:
             runtime.failure_notified = True
             hint = FAILURE_HINTS.get(status, "The portal may be down.")
