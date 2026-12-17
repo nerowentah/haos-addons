@@ -56,7 +56,7 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
 - CI:
   - `code-quality.yml` runs the shared CI (secrets scan, spelling, Markdown), plus each changed app's config,
     the shared-copy check, mypy, ruff, the tests and the s6 layout.
-  - `builder.yaml` builds each changed app for aarch64 and amd64.
+  - `builder.yml` builds each changed app for aarch64 and amd64.
   - `codeql.yml` runs static analysis.
 
 ## Git and pull requests
@@ -89,9 +89,9 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
 - **Dependencies**: do not add a Python package, Alpine package, base image or GitHub Action without asking.
   Actions are pinned to a commit and base images to a digest.
 - **Build scope**: do not widen it. CI builds only changed apps (`changed-apps.sh`). Only edits to
-  `builder-jobs.yaml` or `build-app.yaml` test-build every app, and those builds never publish.
+  `builder-jobs.yml` or `build-app.yml` test-build every app, and those builds never publish.
 - **Public repository**: no self-hosted runners. CI on a fork PR from an outside contributor waits for approval.
-- **ghcr retention** (`cleanup-packages.yaml`): keep the newest releases together with everything they reference
+- **ghcr retention** (`cleanup-packages.yml`): keep the newest releases together with everything they reference
   (platform and attestation manifests, cosign signatures), as read from the registry. Never prune by age.
 
 ## Gotchas
