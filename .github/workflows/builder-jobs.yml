@@ -1,6 +1,6 @@
 name: Builder jobs
 
-# Reusable body of builder.yaml. It lives behind a reusable-workflow caller so
+# Reusable body of builder.yml. It lives behind a reusable-workflow caller so
 # the required check surfaces as "builder / Initialize builds": the PR queue
 # defers CI by skipping that caller, which leaves the check unreported. A
 # skipped plain job would count as passed.
@@ -57,9 +57,9 @@ jobs:
           MONITORED: ${{ env.MONITORED_FILES }}
           # A change to the build logic rebuilds every app, but only to test it
           # (PR, queue dispatch). Publishing on main never re-pushes an app whose
-          # own files did not change. builder.yaml only wires the jobs: an edit
+          # own files did not change. builder.yml only wires the jobs: an edit
           # to it builds nothing extra.
-          ALL_IF: ${{ !inputs.publish && '^\.github/workflows/(builder-jobs|build-app)\.yaml$' || '' }}
+          ALL_IF: ${{ !inputs.publish && '^\.github/workflows/(builder-jobs|build-app)\.yml$' || '' }}
         run: bash .github/scripts/changed-apps.sh
 
   build-app:
@@ -74,7 +74,7 @@ jobs:
       fail-fast: false
       matrix:
         app: ${{ fromJSON(needs.init.outputs.changed_apps) }}
-    uses: ./.github/workflows/build-app.yaml
+    uses: ./.github/workflows/build-app.yml
     with:
       app: ${{ matrix.app }}
       publish: ${{ inputs.publish }}

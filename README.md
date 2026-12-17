@@ -75,16 +75,16 @@ network-firewall-manager/
 shared/app/                the modules every app ships a copy of (panel, store, Supervisor client,
                            safe file/HTTP helpers); shared/tests/ tests them
 tools/sync_shared.py       copies shared/app/ into the apps (--check: fail when a copy differs)
-.github/workflows/         builder.yaml + builder-jobs.yaml (finds changed apps), build-app.yaml (builds, signs,
+.github/workflows/         builder.yml + builder-jobs.yml (finds changed apps), build-app.yml (builds, signs,
                            verifies one app),
                            code-quality.yml (shared CI from nerowentah/scripts: secrets scan, spelling and
                            markdown, plus app config, shared copies in sync, mypy, ruff, tests, s6 layout),
                            pr-auto-update.yml (serial PR queue: one PR brought up to date and tested at a time),
-                           retry-signing.yaml (re-runs builds that failed only because Sigstore was down),
-                           cleanup-packages.yaml (deletes ghcr packages no app uses anymore,
+                           retry-signing.yml (re-runs builds that failed only because Sigstore was down),
+                           cleanup-packages.yml (deletes ghcr packages no app uses anymore,
                            and keeps only the newest 3 releases),
                            codeql.yml (static analysis of the Python, the panel script and the workflows),
-                           scan-images.yaml (Trivy scan of the published images, weekly and of each app as it is published)
+                           scan-images.yml (Trivy scan of the published images, weekly and of each app as it is published)
 .github/dependabot.yml     weekly updates for actions, base images and CI tools
 requirements-dev.txt       pinned CI tools and test libraries (pip install -r requirements-dev.txt)
 SECURITY.md                what the apps are trusted with, and how to report a problem
@@ -121,8 +121,8 @@ python -m unittest discover -s network-firewall-manager/tests
 
 - CI pushes the images to `ghcr.io/nerowentah/<arch>-<image>` and publishes a multi-arch manifest, tagged with the version and `latest`.
 - Every image and manifest is **signed with Sigstore cosign**, keyless through GitHub OIDC. The workflow then **verifies the signature** before it finishes.
-- If Sigstore is down, `retry-signing.yaml` waits for it to recover and re-runs the failed jobs. Images are never published unsigned.
-- `cleanup-packages.yaml` tidies ghcr: every week (or manually, dry run by default) it deletes packages that no app in this repository uses anymore, and keeps only the newest 3 releases of each live package (`latest` plus the two before it; `keep-releases` changes the count on a manual run). Everything a kept release needs — its platform and attestation manifests and its cosign `sha256-*` signature — is read from the registry and kept; every other version is deleted (restorable for 30 days).
+- If Sigstore is down, `retry-signing.yml` waits for it to recover and re-runs the failed jobs. Images are never published unsigned.
+- `cleanup-packages.yml` tidies ghcr: every week (or manually, dry run by default) it deletes packages that no app in this repository uses anymore, and keeps only the newest 3 releases of each live package (`latest` plus the two before it; `keep-releases` changes the count on a manual run). Everything a kept release needs — its platform and attestation manifests and its cosign `sha256-*` signature — is read from the registry and kept; every other version is deleted (restorable for 30 days).
 
 **Releasing a change:**
 

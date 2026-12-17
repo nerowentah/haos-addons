@@ -3,10 +3,10 @@ name: Builder
 # PRs and PR-queue dispatches build without publishing (`builder`; its
 # "builder / Initialize builds" check is required). A push to main builds and
 # publishes (`publish`). Both grant packages/id-token write because
-# build-app.yaml declares them, but only `publish` passes publish: true; fork PRs
+# build-app.yml declares them, but only `publish` passes publish: true; fork PRs
 # get a read-only token from GitHub regardless. After a publish, `scan` runs
-# scan-images.yaml on the apps just published (part of this run, not a
-# separate workflow_run). retry-signing.yaml follows this workflow by name.
+# scan-images.yml on the apps just published (part of this run, not a
+# separate workflow_run). retry-signing.yml follows this workflow by name.
 on:
   pull_request:
     branches: [main]
@@ -14,7 +14,7 @@ on:
   push:
     branches: [main]
   schedule:
-    # Wednesdays, an hour before the weekly image scan (scan-images.yaml).
+    # Wednesdays, an hour before the weekly image scan (scan-images.yml).
     - cron: "17 4 * * 3"
   workflow_dispatch:
 
@@ -44,7 +44,7 @@ jobs:
       contents: read
       id-token: write
       packages: write
-    uses: ./.github/workflows/builder-jobs.yaml
+    uses: ./.github/workflows/builder-jobs.yml
     with:
       publish: false
 
@@ -54,7 +54,7 @@ jobs:
       contents: read
       id-token: write
       packages: write
-    uses: ./.github/workflows/builder-jobs.yaml
+    uses: ./.github/workflows/builder-jobs.yml
     with:
       publish: true
 
@@ -64,6 +64,6 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: ./.github/workflows/scan-images.yaml
+    uses: ./.github/workflows/scan-images.yml
     with:
       apps: ${{ needs.publish.outputs.changed_apps }}

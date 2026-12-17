@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Works out which apps a run has to act on and writes `changed` (true/false)
-# and `changed_apps` (a JSON list) to $GITHUB_OUTPUT. Used by builder-jobs.yaml
+# and `changed_apps` (a JSON list) to $GITHUB_OUTPUT. Used by builder-jobs.yml
 # (what to build and publish) and code-quality.yml (which app configs to lint).
 #
 # Environment:

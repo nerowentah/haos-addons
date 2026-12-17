@@ -1,6 +1,6 @@
 """Print a CycloneDX SBOM of the Python distributions installed where this runs.
 
-Run inside an app image by .github/workflows/scan-images.yaml. Trivy's image
+Run inside an app image by .github/workflows/scan-images.yml. Trivy's image
 scan leaves out Python modules installed by ``apk`` (it reports the Alpine
 package instead), so PyPI advisories would never be matched against them; the
 SBOM gives Trivy the PyPI names and versions. Standard library only.

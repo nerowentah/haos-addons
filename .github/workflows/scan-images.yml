@@ -1,7 +1,7 @@
 name: Scan images
 
 # Trivy scan of the published :latest images: weekly, on demand, and from
-# builder.yaml right after a publish (only the apps it published, so fixed
+# builder.yml right after a publish (only the apps it published, so fixed
 # findings close right away). Two scans per image:
 #   1. the image itself: Alpine packages and anything Trivy finds on its own;
 #   2. the Python distributions inside it, listed by .github/scripts/pylibs_sbom.py.
@@ -88,6 +88,12 @@ jobs:
 
       - name: Scan the image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          # Read the layers from ghcr (the images are public), not from the local
+          # Docker daemon: its exported image could miss a layer ("blobs/sha256/...
+          # not found in tar") and fail the scan. The pull above is still needed
+          # for the docker run below.
+          TRIVY_IMAGE_SRC: remote
         with:
           scan-type: image
           image-ref: ${{ env.IMAGE }}

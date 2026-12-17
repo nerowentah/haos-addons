@@ -1,4 +1,4 @@
-# Findings the image scan (.github/workflows/scan-images.yaml) leaves out.
+# Findings the image scan (.github/workflows/scan-images.yml) leaves out.
 # Each entry is limited to one package version and expires, so the scan
 # reports it again when Alpine ships another version or the date passes.
 # SECURITY.md ("Known advisories") has the reasoning.

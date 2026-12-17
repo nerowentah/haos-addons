@@ -72,7 +72,7 @@ reproduce. Leave out real tokens, passwords, account numbers and hostnames.
 - CI runs ruff (including the flake8-bandit rules), every app's tests and
   CodeQL on each pull request.
 - The published `:latest` images are scanned with Trivy every week and after
-  each publish (`.github/workflows/scan-images.yaml`): the Alpine packages, the
+  each publish (`.github/workflows/scan-images.yml`): the Alpine packages, the
   bundled programs, and the Python modules the Alpine packages install,
   matched against the PyPI advisories. The results appear under code scanning
   next to CodeQL's.

@@ -42,6 +42,6 @@ jobs:
       statuses: read
     uses: ./.github/workflows/shared-pr-auto-update.yml
     with:
-      dispatch-workflows: code-quality.yml builder.yaml
+      dispatch-workflows: code-quality.yml builder.yml
     secrets:
       queue-token: ${{ secrets.CI_LIFECYCLE_PAT }}
