@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.3.0 (1dc2cd9f9193f7fe9619ea3e4edcb6a3f7c1afb1)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.4.0 (2dac0802dca37763dd53cfb203804d5a39be49dc)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -96,6 +96,12 @@ on:
         required: false
         default: code-quality.yml
         description: Space-separated workflow files that report the required checks; each needs workflow_dispatch.
+      dependabot-hosted:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          Dependabot updates run only on GitHub-hosted runners. In a private repository whose CI_HOSTED_BUDGET is 'exhausted' the queue passes over Dependabot PRs (the gate holds them) and serves them again, in number order, once the budget is back. Use the same value as on shared-pr-queue.yml.
     secrets:
       queue-token:
         required: true
@@ -145,12 +151,41 @@ jobs:
           SENTINEL: shared-ci / lint
           DISPATCH_WORKFLOWS: ${{ inputs.dispatch-workflows }}
           BLOCK_LABEL: queue-blocked
+          # Held Dependabot PRs leave the queue while hosted jobs are refused (shared-pr-queue.yml).
+          HOLD_DEPENDABOT: ${{ inputs.dependabot-hosted && github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted' }}
         run: |
           set -euo pipefail
+          [ "${HOLD_DEPENDABOT:-}" = true ] || HOLD_DEPENDABOT=false
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::The CI_LIFECYCLE_PAT secret is missing or empty: create it (see .github/workflows/docs/pr-queue.md) and pass it as secrets.queue-token."
             exit 1
           fi
+
+          # The self-hosted runner's link to api.github.com drops now and then
+          # (dial/TLS timeouts failed runs on 2026-12-12, -15 and -19). Every gh call
+          # goes through this: an error from before the request was sent is retried,
+          # twice, for any call; an i/o timeout can come after GitHub acted, so only
+          # reads are retried on it (a comment, status or dispatch must not repeat).
+          gh() {
+            local i rc err read=true
+            case " $* " in *" -X GET "*) ;; *" -X "* | *" --method "*) read=false ;; esac
+            case "${1:-} ${2:-}" in "pr comment" | "workflow run") read=false ;; esac
+            err=$(mktemp)
+            for i in 1 2 3; do
+              rc=0
+              command gh "$@" 2>"$err" || rc=$?
+              if [ "$rc" -ne 0 ] && [ "$i" -lt 3 ] &&
+                { grep -qE 'dial tcp|TLS handshake timeout|connection reset|connection refused|no such host' "$err" ||
+                  { $read && grep -qE 'i/o timeout|Client\.Timeout' "$err"; }; }; then
+                echo "::warning::gh ${1:-} ${2:-}: GitHub unreachable ($(head -c 300 "$err" | tr '\n' ' ')); retry $i of 2" >&2
+                sleep $((i * 10 - 5))
+                continue
+              fi
+              cat "$err" >&2
+              rm -f "$err"
+              return "$rc"
+            done
+          }
 
           # statusCheckRollup mixes check runs ({name, status, conclusion}) and
           # commit statuses ({context, state}); the queue's own copies of
@@ -197,10 +232,20 @@ jobs:
           # comments ("<!-- pr-queue:<kind> sha=<head> -->"). It comments as the
           # CI_LIFECYCLE_PAT's user; github-actions[bot] wrote the notes from before
           # the PAT (2026-12-09).
-          if ! QUEUE_LOGIN=$(gh api user --jq .login); then
-            echo "::error::CI_LIFECYCLE_PAT was refused (expired or revoked?): renew it and update the secret."
+          # A refused token answers 401; anything else is the network, which the
+          # next queue run retries (2026-12-19: an i/o timeout was reported as an
+          # expired PAT).
+          user_err=$(mktemp)
+          if ! QUEUE_LOGIN=$(gh api user --jq .login 2>"$user_err"); then
+            if grep -qE 'HTTP 401|Bad credentials' "$user_err"; then
+              echo "::error::CI_LIFECYCLE_PAT was refused (expired or revoked?): renew it and update the secret."
+            else
+              echo "::error::GitHub API unreachable from the runner ($(tr '\n' ' ' <"$user_err" | head -c 500)); the next queue run retries."
+            fi
             exit 1
           fi
+          cat "$user_err" >&2
+          rm -f "$user_err"
           marker() { # <pr> <kind> -> "<sha> <created_at>" of the newest marker, or empty
             gh api "repos/$REPO/issues/$1/comments?per_page=100" \
               --jq "[.[] | select(.user.login == \"$QUEUE_LOGIN\" or .user.login == \"github-actions[bot]\")
@@ -316,8 +361,8 @@ jobs:
           # PRs unblocked above count.
           prs=$(GH_TOKEN="$READ_TOKEN" gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
             --json number,headRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,statusCheckRollup,labels |
-            jq -c --arg owner "$OWNER" --arg l "$BLOCK_LABEL" '[.[]
-              | select((.isDraft | not) and (.isCrossRepository | not) and ([.labels[].name] | index($l) | not) and (.autoMergeRequest != null or .author.login == $owner))]
+            jq -c --arg owner "$OWNER" --arg l "$BLOCK_LABEL" --argjson hold "$HOLD_DEPENDABOT" '[.[]
+              | select((.isDraft | not) and (.isCrossRepository | not) and ([.labels[].name] | index($l) | not) and (($hold and .author.login == "app/dependabot") | not) and (.autoMergeRequest != null or .author.login == $owner))]
               | sort_by(.number)' | norm)
 
           # QUEUE-FRONT: strict order. Only the OLDEST queued PR is served and the

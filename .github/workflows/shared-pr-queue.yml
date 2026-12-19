@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.3.0 (1dc2cd9f9193f7fe9619ea3e4edcb6a3f7c1afb1)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.4.0 (2dac0802dca37763dd53cfb203804d5a39be49dc)
 # .github/workflows/shared-pr-queue.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -42,12 +42,15 @@ name: Shared PR Queue Gate
 # A pull_request `closed` run always defers: it exists only so the workflow's
 # concurrency group cancels the closed PR's in-progress CI, which would
 # otherwise hold the self-hosted runner after the PR merged.
-# Non-queued PRs (drafts, forks, Dependabot majors without auto-merge) always run.
-# So do PRs labeled queue-blocked: shared-pr-auto-update.yml took them out of the
-# line because they could not merge (merge conflicts, failed checks on an
-# up-to-date head, or a workflow-file update CI_LIFECYCLE_PAT may not make), and a
-# fix pushed to one must get CI at once. It rejoins in number order when its
-# head changes or the reason clears.
+# No PR runs ahead of an older queued PR (2026-12-19: a queue-blocked #651 ran
+# CI while #650 was still waiting). Drafts, forks and held Dependabot updates are
+# the only exceptions. A PR labeled queue-blocked (shared-pr-auto-update.yml took
+# it out of the line: merge conflicts, failed checks on an up-to-date head, or a
+# workflow-file update CI_LIFECYCLE_PAT may not make) is gated like a queued PR:
+# the queue re-admits it when its head changes and serves it in number order. A
+# PR that is not queued (neither auto-merge nor owner-authored, such as a
+# Dependabot major before auto-approve arms auto-merge) defers while an older
+# queued PR is open and otherwise runs, behind or not: nobody updates it.
 #
 # Callers skip the job that produces the required checks on defer=true. A
 # skipped *reusable-workflow caller* job never creates the nested check names
@@ -55,11 +58,32 @@ name: Shared PR Queue Gate
 # until the queue dispatches the real run. Never defer by skipping a plain job
 # that carries a required check name: a skipped check counts as passed.
 #
+# Held Dependabot PRs (input dependabot-hosted): in a private repository whose
+# CI_HOSTED_BUDGET is 'exhausted', GitHub refuses the hosted jobs a Dependabot
+# update must run on, so its runs defer - the required checks stay unreported and
+# it cannot merge untested - and the QUEUE-RULE leaves it out, so it holds up no
+# other PR. Once the budget is 'ok' it rejoins in number order and the queue runs
+# its CI. A Dependabot PR without auto-merge (a semver major) is not queued, so
+# nothing re-runs it then: `@dependabot rebase` does.
+#
+# Public repositories never defer (except the `closed` run above): GitHub-hosted
+# CI is free there and no self-hosted runner is involved, so every PR gets CI at
+# once. The queue still updates and merges PRs in number order; a run on a PR
+# that falls behind is thrown away, at no cost.
+#
 # Fails open: any API error yields defer=false. A wrong "run" only costs a CI
-# run; a wrong "defer" would leave a PR without checks.
+# run; a wrong "defer" would leave a PR without checks. A held Dependabot PR's
+# run that fails open still never reaches the self-hosted runner.
 
 on:
   workflow_call:
+    inputs:
+      dependabot-hosted:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          Dependabot updates run only on GitHub-hosted runners (shared-runner-setup.yml). In a private repository whose CI_HOSTED_BUDGET is 'exhausted' they are held: their runs defer and they leave the queue until the budget is back.
     outputs:
       defer:
         description: "'true' when this run's CI should be left to the PR queue"
@@ -106,11 +130,17 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           QUEUE_BASE: ${{ github.event.repository.default_branch || 'main' }}
+          # 'false' in a public repository; unset is read as private (the deferring path).
+          REPO_PRIVATE: ${{ github.event.repository.private }}
           # Set by shared-pr-auto-update.yml on a front PR that cannot merge as
           # it stands (conflicts, failed checks, an update the token may not make).
           BLOCK_LABEL: queue-blocked
+          # Dependabot PRs are held while hosted jobs are refused (see above).
+          HOLD_DEPENDABOT: ${{ inputs.dependabot-hosted && github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted' }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
+          [ "${HOLD_DEPENDABOT:-}" = true ] || HOLD_DEPENDABOT=false
           defer=false
           reason=""
 
@@ -141,6 +171,11 @@ jobs:
                 finish
               fi
               head_sha="$PR_HEAD_SHA"
+              if [ "$HOLD_DEPENDABOT" = true ] && [ "${PR_AUTHOR:-}" = "dependabot[bot]" ]; then
+                defer=true
+                reason="PR #$PR_NUMBER is a Dependabot update held while the hosted CI budget is exhausted; it runs on GitHub-hosted runners only, and the queue runs it once the budget is back"
+                finish
+              fi
               if [ "$PR_BASE_REF" != "$QUEUE_BASE" ]; then
                 reason="PR targets $PR_BASE_REF; the queue only serves $QUEUE_BASE"
                 finish
@@ -168,12 +203,22 @@ jobs:
                 finish
               fi
               head_sha="$DISPATCH_SHA"
+              if [ "$HOLD_DEPENDABOT" = true ] && [[ "$REF_NAME" == dependabot/* ]]; then
+                defer=true
+                reason="$REF_NAME is a Dependabot update held while the hosted CI budget is exhausted; the queue runs it once the budget is back"
+                finish
+              fi
               ;;
             *)
               reason="$EVENT_NAME runs are never deferred"
               finish
               ;;
           esac
+
+          if [ "${REPO_PRIVATE:-true}" = false ]; then
+            reason="public repository: GitHub-hosted CI is free, so every PR runs at once (the queue still merges in order)"
+            finish
+          fi
 
           if ! prs=$(gh pr list --repo "$REPO" --base "$QUEUE_BASE" --state open --limit 100 \
             --json number,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,labels); then
@@ -183,16 +228,30 @@ jobs:
 
           # Queued PRs, oldest first. QUEUE-RULE: this select() line must stay
           # identical to the one in shared-pr-auto-update.yml (check-workflows.mjs).
-          queued=$(jq -c --arg owner "$OWNER" --arg l "$BLOCK_LABEL" '[.[]
-            | select((.isDraft | not) and (.isCrossRepository | not) and ([.labels[].name] | index($l) | not) and (.autoMergeRequest != null or .author.login == $owner))]
+          queued=$(jq -c --arg owner "$OWNER" --arg l "$BLOCK_LABEL" --argjson hold "$HOLD_DEPENDABOT" '[.[]
+            | select((.isDraft | not) and (.isCrossRepository | not) and ([.labels[].name] | index($l) | not) and (($hold and .author.login == "app/dependabot") | not) and (.autoMergeRequest != null or .author.login == $owner))]
             | sort_by(.number)' <<<"$prs")
 
-          if [ "$(jq --argjson n "$PR_NUMBER" 'map(.number) | index($n) == null' <<<"$queued")" = true ]; then
-            reason="PR #$PR_NUMBER is not in the queue (draft, fork, $BLOCK_LABEL, or neither auto-merge nor owner-authored)"
+          # What this PR is to the queue (see the header):
+          #   queued    - in the line;
+          #   rejoining - $BLOCK_LABEL but otherwise queued: the queue re-admits it once
+          #               its head changes, so it waits its turn like a queued PR;
+          #   waiting   - neither auto-merge nor owner-authored (a Dependabot major,
+          #               someone else's PR): it never runs ahead of a queued PR;
+          #   exempt    - draft, fork or held Dependabot update: runs as before.
+          kind=$(jq -r --argjson n "$PR_NUMBER" --argjson q "$queued" --arg owner "$OWNER" --arg l "$BLOCK_LABEL" --argjson hold "$HOLD_DEPENDABOT" '
+            [.[] | select(.number == $n)] | first
+            | if . == null or .isDraft or .isCrossRepository or ($hold and .author.login == "app/dependabot") then "exempt"
+              elif ($q | map(.number) | index($n)) != null then "queued"
+              elif (.autoMergeRequest != null or .author.login == $owner) then "rejoining"
+              else "waiting" end' <<<"$prs")
+          if [ "$kind" = exempt ]; then
+            reason="PR #$PR_NUMBER is not in the queue (draft, fork or held Dependabot update)"
             finish
           fi
 
-          # QUEUE-FRONT: strict order - any older open queued PR blocks.
+          # QUEUE-FRONT: strict order - any older open queued PR blocks, whatever
+          # this PR is (2026-12-19: #651, queue-blocked, ran CI ahead of #650).
           older=$(jq -r --argjson n "$PR_NUMBER" '[.[] | select(.number < $n)] | first
             | if . == null then empty
               elif .mergeStateStatus == "DIRTY" then "#\(.number) (merge conflicts: resolve them, or convert it to draft)"
@@ -200,6 +259,12 @@ jobs:
           if [ -n "$older" ]; then
             defer=true
             reason="PR $older is ahead of #$PR_NUMBER in the PR queue and is not merged yet"
+            finish
+          fi
+
+          # Nobody updates a waiting PR, so behind or not, its run is the one it gets.
+          if [ "$kind" = waiting ]; then
+            reason="PR #$PR_NUMBER is not queued (neither auto-merge nor owner-authored) and no queued PR is ahead of it"
             finish
           fi
 

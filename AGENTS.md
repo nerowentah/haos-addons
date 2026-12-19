@@ -54,8 +54,9 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
   `HOOKS_ALLOW_MISSING=1` to get past a real failure. It is only for a tool that is not installed, and you must
   say which check you skipped.
 - CI:
-  - `code-quality.yml` runs the shared CI (secrets scan, spelling, Markdown), plus each changed app's config,
-    the shared-copy check, mypy, ruff, the tests and the s6 layout.
+  - `code-quality.yml` runs the shared CI (secrets scan, spelling, Markdown), plus each changed app's config
+    and four parallel test legs (`test-matrix`, in `.github/scripts/ci-tests.sh`): the schemas, shared copies and
+    s6 layout; mypy; ruff; the tests. Run a leg locally with `bash .github/scripts/ci-tests.sh <leg>`.
   - `builder.yml` builds each changed app for aarch64 and amd64.
   - `codeql.yml` runs static analysis.
 
@@ -66,9 +67,9 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
   enforces the format.
 - Branch from `main` and open a PR to `main`. Never push to `main`.
 - A PR that touches any Markdown file lints every `.md` in the repository, so keep all Markdown lint-clean.
-- PR queue: only the oldest queued PR (owner-authored, or with auto-merge armed) gets a CI run.
-  - Nudge the queue with `gh workflow run pr-auto-update.yml`. Never `gh workflow run code-quality.yml` on a
-    deferred PR.
+- PR queue: this repository is public, so GitHub-hosted CI is free and every PR gets its CI run at once. The queue
+  still brings the oldest queued PR (owner-authored, or with auto-merge armed) up to date with `main`, one at a time.
+  - Nudge the queue with `gh workflow run pr-auto-update.yml`.
   - A green PR that nobody merges blocks every newer PR.
   - After the queue updates a branch, do not approve the held `action_required` run.
 
