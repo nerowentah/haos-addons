@@ -65,33 +65,16 @@ jobs:
       pip-audit-inputs: requirements-dev.txt
       setup-extra: |
         python -m pip install -r requirements-dev.txt
-      test-command: |
-        set -euo pipefail
-        python .github/scripts/check_schema.py
-        python tools/sync_shared.py --check
-        MYPYPATH=shared/app:shared/tests/stubs:tools mypy shared/app shared/tests tools
-        for dir in */; do
-          app=${dir%/}
-          [ -f "$app/config.yaml" ] || continue
-          echo "::group::mypy $app"; MYPYPATH="$app/rootfs/app" mypy "$app/rootfs/app" "$app/tests"; echo "::endgroup::"
-        done
-        ruff check .
-        ruff format --check .
-        for app in */; do
-          app=${app%/}
-          [ -d "$app/tests" ] || continue
-          echo "::group::tests $app"; python -m unittest discover -s "$app/tests"; echo "::endgroup::"
-        done
-        # s6 layout: services register in the user bundle, never the deprecated s6-rc.d/user.
-        if git ls-files | grep -q "rootfs/etc/s6-overlay/s6-rc.d/user/"; then
-          echo "::error::Register services in rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/, not s6-rc.d/user/"; exit 1
-        fi
-        for dir in */; do
-          app=${dir%/}
-          [ -f "$app/config.yaml" ] || continue
-          test -f "$app/rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/$app" || {
-            echo "::error::$app does not register its service in rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/"; exit 1; }
-        done
+      # One GitHub-hosted job per leg ("shared-ci / test (<name>)"), in parallel; the
+      # required check for all of them is "shared-ci / test-result". The legs are in
+      # .github/scripts/ci-tests.sh, which also runs them locally.
+      test-matrix: |
+        [
+          {"name": "layout", "run": "bash .github/scripts/ci-tests.sh layout"},
+          {"name": "mypy", "run": "bash .github/scripts/ci-tests.sh mypy"},
+          {"name": "ruff", "run": "bash .github/scripts/ci-tests.sh ruff"},
+          {"name": "unittest", "run": "bash .github/scripts/ci-tests.sh unittest"}
+        ]
 
   # Not required: the Home Assistant app linter, one job per app whose folder
   # changed (every app on the schedule, on a dispatch on main, or when this
