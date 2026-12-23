@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.19
+
+- Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.
+
 ## 0.5.18
 
 - **Internal:** a code tidy-up in the panel. Nothing changes in how the app works.

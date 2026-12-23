@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.
+
 ## 0.3.2
 
 - **Exit button.** The panel header has an Exit button that returns to this app's page in Home Assistant.
