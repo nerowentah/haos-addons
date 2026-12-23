@@ -397,9 +397,9 @@ def apply_toggle(options: dict[str, object], toggle_id: str, value: bool) -> Non
         account_id, _, field = rest.rpartition(":")
         if field in ACCOUNT_FIELDS:
             rows = options.get("accounts")
-            for row in rows if isinstance(rows, list) else []:
-                if isinstance(row, dict) and slugify(str(row.get("name") or "")) == account_id:
-                    row[field] = value
+            for entry in rows if isinstance(rows, list) else []:
+                if isinstance(entry, dict) and slugify(str(entry.get("name") or "")) == account_id:
+                    entry[field] = value
                     return
             raise PanelError("That account no longer exists; reload the page")
     raise PanelError("Unknown setting")
