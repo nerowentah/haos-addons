@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.4.2 (7b3371565ff0cdc620c90cf018cd0049b39cf8b0)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.5.0 (b9e060c08b372d0f4f87a38b939c252f0a529ca1)
 # .github/workflows/shared-runner-setup.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -80,7 +80,7 @@ jobs:
     # A reusable workflow must contain a job, so this one only reports the resolution
     # in the step summary. It lands on the same label the caller's Linux jobs use, so
     # an untrusted event is routed to the hosted label rather than the persistent runner.
-    runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted' && (vars.SELF_HOSTED || '["self-hosted", "Linux"]') || inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(inputs.dependabot-hosted && ((github.event_name == 'pull_request' || github.event_name == 'pull_request_target') && github.event.pull_request.user.login == 'dependabot[bot]' || github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'dependabot/')) && '["ubuntu-latest"]' || ((contains(fromJSON('["push","schedule","workflow_dispatch","release"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) || contains(github.event.pull_request.labels.*.name, 'safe-to-test') || github.event.pull_request.user.login == 'dependabot[bot]')) || (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted' && (vars.SELF_HOSTED || '["self-hosted", "Linux"]') || inputs.labels-linux != '' && inputs.labels-linux || vars.SELF_HOSTED || '["self-hosted", "Linux"]') || '["ubuntu-latest"]')) }}
     timeout-minutes: 5
     outputs:
       dependabot: ${{ steps.dependabot.outputs.ecosystem }}
