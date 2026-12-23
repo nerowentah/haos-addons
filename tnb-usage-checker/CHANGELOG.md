@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.18
+
+- **Internal:** a code tidy-up in the panel. Nothing changes in how the app works.
+
 ## 0.5.17
 
 - **Exit button.** The panel header has an Exit button that returns to this app's page in Home Assistant.
