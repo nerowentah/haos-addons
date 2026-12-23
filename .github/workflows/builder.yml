@@ -1,7 +1,8 @@
 name: Builder
 
 # PRs and PR-queue dispatches build without publishing (`builder`; its
-# "builder / Initialize builds" check is required). A push to main builds and
+# "builder / Initialize builds" and "builder / Image builds" checks are
+# required). A push to main builds and
 # publishes (`publish`). Both grant packages/id-token write because
 # build-app.yml declares them, but only `publish` passes publish: true; fork PRs
 # get a read-only token from GitHub regardless. After a publish, `scan` runs
@@ -19,9 +20,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Superseded PR pushes and PR-branch dispatches are cancelled; a publishing
-  # push to main never is.
+  # main: one group per run. GitHub keeps a single pending run per group and
+  # cancels the older one, which would drop a publish that nothing retries. The
+  # publish job's own group runs the publishes one at a time.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  # Superseded PR pushes and PR-branch dispatches are cancelled.
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 permissions:
@@ -50,6 +53,11 @@ jobs:
 
   publish:
     if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
+    concurrency:
+      group: builder-publish
+      cancel-in-progress: false
+      # Keep every waiting publish, not only the newest one.
+      queue: max
     permissions:
       contents: read
       id-token: write

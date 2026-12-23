@@ -1,0 +1,6 @@
+# actionlint does not know the concurrency `queue` key yet. Remove this file once
+# it does: https://github.com/rhysd/actionlint/issues/657
+paths:
+  .github/workflows/builder.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

@@ -1,9 +1,9 @@
 [codespell]
-skip = .git,node_modules,*.lock,.venv,dist,*.min.js,*.svg
+# */workflows/shared-*.yml: generated copies of the shared CI platform. codespell splits their base64 payloads
+# into fragments such as 'bu'. The leading */ is needed: a file named on the command line is matched by its whole
+# path.
+skip = .git,node_modules,*.lock,.venv,dist,*.min.js,*.svg,*/workflows/shared-*.yml
 # hass: Home Assistant's bashio/s6 namespace (hass.io, bashio::hass).
 # paket: Malay for "pack", a pack-size unit in Grocery Price Tracker.
 ignore-words-list = hass,paket
-# Base64 payload lines in the generated shared-*.yml copies: codespell splits them at '/' and '+' and flags
-# fragments such as 'bu'.
-ignore-regex = ^\s*[A-Za-z0-9+/]{40,}={0,2}\s*$
 quiet-level = 2

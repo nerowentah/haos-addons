@@ -34,7 +34,12 @@ known=false
 changed_files=()
 if [[ -n "${base}" ]] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
   known=true
-  mapfile -t changed_files < <(git diff --name-only "${base}" HEAD)
+  # -z: names as they are, not quoted. --no-renames: a moved file counts under
+  # both paths. Through a file, so that a failing git diff stops the script.
+  diff_list=$(mktemp)
+  git diff --name-only -z --no-renames "${base}" HEAD > "${diff_list}"
+  mapfile -d '' -t changed_files < "${diff_list}"
+  rm -f "${diff_list}"
 fi
 
 # shellcheck disable=SC2206 # APPS is a space-separated list
@@ -45,12 +50,12 @@ if [[ "${known}" != true ]]; then
   selected=("${app_list[@]}")
 else
   echo "Changed files (${#changed_files[@]}):"
-  printf '  %s\n' "${changed_files[@]}"
+  [[ ${#changed_files[@]} -eq 0 ]] || printf '  %q\n' "${changed_files[@]}"
   all=false
   if [[ -n "${ALL_IF:-}" ]]; then
     for path in "${changed_files[@]}"; do
       if [[ "${path}" =~ ${ALL_IF} ]]; then
-        echo "${path} selects every app"
+        printf '%q selects every app\n' "${path}"
         all=true
         break
       fi

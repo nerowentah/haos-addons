@@ -1,9 +1,9 @@
 name: Builder jobs
 
 # Reusable body of builder.yml. It lives behind a reusable-workflow caller so
-# the required check surfaces as "builder / Initialize builds": the PR queue
-# defers CI by skipping that caller, which leaves the check unreported. A
-# skipped plain job would count as passed.
+# the required checks surface as "builder / Initialize builds" and
+# "builder / Image builds": the PR queue defers CI by skipping that caller,
+# which leaves the checks unreported. A skipped plain job would count as passed.
 
 on:
   workflow_call:
@@ -78,3 +78,26 @@ jobs:
     with:
       app: ${{ matrix.app }}
       publish: ${{ inputs.publish }}
+
+  # The one check to require for the image builds: "builder / Image builds".
+  # always(): a skipped required check counts as passed, so this job has to run
+  # and fail when init or a build failed or was cancelled.
+  result:
+    name: Image builds
+    needs: [init, build-app]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check the image builds
+        env:
+          INIT: ${{ needs.init.result }}
+          CHANGED: ${{ needs.init.outputs.changed }}
+          BUILD: ${{ needs.build-app.result }}
+        run: |
+          echo "init: ${INIT}, changed: ${CHANGED}, builds: ${BUILD}"
+          case "${INIT}/${CHANGED}/${BUILD}" in
+            success/true/success | success/false/skipped) ;;
+            *) echo "::error::The image builds did not pass."; exit 1 ;;
+          esac

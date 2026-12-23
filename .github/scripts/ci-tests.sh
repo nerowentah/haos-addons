@@ -23,7 +23,8 @@ layout() {
     python .github/scripts/check_schema.py
     python tools/sync_shared.py --check
     # s6 layout: services register in the user bundle, never the deprecated s6-rc.d/user.
-    if git ls-files | grep -q "rootfs/etc/s6-overlay/s6-rc.d/user/"; then
+    # No pipe into grep -q: with pipefail, git failing on the closed pipe hid a match.
+    if [ -n "$(git ls-files -- '*/rootfs/etc/s6-overlay/s6-rc.d/user/*')" ]; then
         echo "::error::Register services in rootfs/etc/s6-overlay/user-bundles.d/user/contents.d/, not s6-rc.d/user/"
         exit 1
     fi
