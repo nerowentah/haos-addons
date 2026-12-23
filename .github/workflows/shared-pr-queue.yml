@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.4.2 (7b3371565ff0cdc620c90cf018cd0049b39cf8b0)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.5.0 (b9e060c08b372d0f4f87a38b939c252f0a529ca1)
 # .github/workflows/shared-pr-queue.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -19,8 +19,8 @@ name: Shared PR Queue Gate
 # auto-merge enabled or was opened by the repository owner (who merges by hand).
 # This is the same candidate set shared-pr-auto-update.yml serves - the rule is
 # kept identical in both files and checked by check-workflows.mjs - so every
-# deferred PR is one the queue will later update and run CI for. Only PRs into
-# the queue's base branch are deferred: the queue serves no other branch.
+# deferred queued PR is one the queue will later update and run CI for. Only PRs
+# into the queue's base branch are deferred: the queue serves no other branch.
 #
 # Strict order: PRs are approved (merged) in number order, so only the OLDEST
 # open queued PR ever runs CI. Any older queued PR blocks this one until it is
@@ -50,7 +50,8 @@ name: Shared PR Queue Gate
 # the queue re-admits it when its head changes and serves it in number order. A
 # PR that is not queued (neither auto-merge nor owner-authored, such as a
 # Dependabot major before auto-approve arms auto-merge) defers while an older
-# queued PR is open and otherwise runs, behind or not: nobody updates it.
+# queued PR is open and otherwise runs, behind or not: nobody updates it. Once no
+# queued PR is ahead of it, shared-pr-auto-update.yml re-runs the deferred run.
 #
 # Callers skip the job that produces the required checks on defer=true. A
 # skipped *reusable-workflow caller* job never creates the nested check names
@@ -63,8 +64,8 @@ name: Shared PR Queue Gate
 # update must run on, so its runs defer - the required checks stay unreported and
 # it cannot merge untested - and the QUEUE-RULE leaves it out, so it holds up no
 # other PR. Once the budget is 'ok' it rejoins in number order and the queue runs
-# its CI. A Dependabot PR without auto-merge (a semver major) is not queued, so
-# nothing re-runs it then: `@dependabot rebase` does.
+# its CI. A Dependabot PR without auto-merge (a semver major) is not queued; the
+# queue re-runs its deferred run then, like any other waiting PR's.
 #
 # Public repositories never defer (except the `closed` run above): GitHub-hosted
 # CI is free there and no self-hosted runner is involved, so every PR gets CI at
@@ -74,6 +75,16 @@ name: Shared PR Queue Gate
 # Fails open: any API error yields defer=false. A wrong "run" only costs a CI
 # run; a wrong "defer" would leave a PR without checks. A held Dependabot PR's
 # run that fails open still never reaches the self-hosted runner.
+#
+# Scope (input scope-rules, output scope): which parts of the repository the
+# change touches, so that the caller skips jobs without a checkout of their own.
+# Computed for runs that do not defer, in public repositories as well, from the
+# compare API (base branch...head, three-dot like a PR's diff). A renamed file
+# counts under its old and its new path. Fails open like the rest: the output is
+# empty, which means "run everything", when the caller gave no rules, on
+# schedules, on dispatches of the default branch, on any API error, with no
+# changed file or with 300 or more (the API lists no more than 300), and when the
+# rules are not a JSON object of valid regular expressions.
 
 on:
   workflow_call:
@@ -84,10 +95,20 @@ on:
         default: false
         description: >-
           Dependabot updates run only on GitHub-hosted runners (shared-runner-setup.yml). In a private repository whose CI_HOSTED_BUDGET is 'exhausted' they are held: their runs defer and they leave the queue until the budget is back.
+      scope-rules:
+        type: string
+        required: false
+        default: ""
+        description: >-
+          JSON object of name -> regular expression, matched against the repo-relative paths of the changed files, e.g. {"csharp": "^CSharp/"}. See the scope output.
     outputs:
       defer:
         description: "'true' when this run's CI should be left to the PR queue"
         value: ${{ jobs.gate.outputs.defer }}
+      scope:
+        description: >-
+          Compact JSON object with one key per scope-rules name: true when a changed file matches, else false. Empty when unknown: run everything. Skip a job only on an explicit false.
+        value: ${{ jobs.gate.outputs.scope }}
 
 permissions:
   contents: read
@@ -103,10 +124,11 @@ jobs:
     runs-on: ${{ github.event.repository.private && (vars.CI_HOSTED_BUDGET == 'exhausted' && fromJSON(vars.SELF_HOSTED || '["self-hosted", "Linux"]') || 'ubuntu-slim') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
-      contents: read # compare API (behind_by)
+      contents: read # compare API (behind_by, changed files)
       pull-requests: read # gh pr list
     outputs:
       defer: ${{ steps.gate.outputs.defer }}
+      scope: ${{ steps.gate.outputs.scope }}
     steps:
       - name: Harden Runner
         if: ${{ !github.event.repository.private }}
@@ -138,22 +160,55 @@ jobs:
           # Dependabot PRs are held while hosted jobs are refused (see above).
           HOLD_DEPENDABOT: ${{ inputs.dependabot-hosted && github.event.repository.private && vars.CI_HOSTED_BUDGET == 'exhausted' }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          SCOPE_RULES: ${{ inputs.scope-rules }}
         run: |
           set -euo pipefail
           [ "${HOLD_DEPENDABOT:-}" = true ] || HOLD_DEPENDABOT=false
           defer=false
           reason=""
+          next="The PR queue (pr-auto-update.yml) brings this branch up to date with \`$QUEUE_BASE\` and runs CI when it reaches the front. Running CI by hand would only be thrown away when the PR ahead merges."
+          # What to compare for the scope; empty = unknown.
+          scope_base="" scope_head=""
+
+          # The scope output (see the header): one line of JSON, or nothing. File
+          # names are untrusted: they only pass through jq, which prints booleans.
+          scope_of() { # <base branch> <head sha>
+            local base files out
+            if ! jq -e 'type == "object" and length > 0 and all(.[]; type == "string")' <<<"$SCOPE_RULES" >/dev/null 2>&1; then
+              echo "::warning::scope-rules is not a JSON object of name -> regular expression; running everything." >&2
+              return 0
+            fi
+            base=$(jq -rn --arg b "$1" '$b | @uri')
+            if ! files=$(gh api "repos/$REPO/compare/$base...$2" \
+              --jq '[.files[]? | [.filename, (.previous_filename // empty)]]'); then
+              echo "::warning::Could not list the changed files; running everything." >&2
+              return 0
+            fi
+            if ! out=$(jq -c --argjson rules "$SCOPE_RULES" '
+              if length == 0 or length >= 300 then empty
+              else add as $paths | $rules | map_values(. as $re | any($paths[]; test($re))) end' <<<"$files" 2>/dev/null); then
+              echo "::warning::A scope-rules regular expression is not valid; running everything." >&2
+              return 0
+            fi
+            [[ "$out" == *$'\n'* ]] || printf '%s' "$out"
+          }
 
           finish() {
-            echo "defer=$defer" >> "$GITHUB_OUTPUT"
+            local scope=""
+            if [ "$defer" = false ] && [ -n "${SCOPE_RULES:-}" ] && [ -n "$scope_base" ] && [ -n "$scope_head" ]; then
+              scope=$(scope_of "$scope_base" "$scope_head") || scope=""
+            fi
+            echo "scope: ${scope:-unknown, everything runs}"
+            {
+              echo "defer=$defer"
+              echo "scope=$scope"
+            } >> "$GITHUB_OUTPUT"
             if [ "$defer" = true ]; then
               echo "Deferred: $reason"
               {
                 echo "### CI deferred"
                 echo
-                echo "$reason. The PR queue (pr-auto-update.yml) brings this branch up to"
-                echo "date with \`$QUEUE_BASE\` and runs CI when it reaches the front. Running"
-                echo "CI by hand would only be thrown away when the PR ahead merges."
+                echo "$reason. $next"
                 echo
                 echo "To nudge the queue now: \`gh workflow run pr-auto-update.yml\`"
               } >> "$GITHUB_STEP_SUMMARY"
@@ -168,9 +223,11 @@ jobs:
               if [ "$ACTION" = closed ]; then
                 defer=true
                 reason="PR #$PR_NUMBER is closed; this run only cancels its in-progress CI"
+                next="Nothing is left to run."
                 finish
               fi
               head_sha="$PR_HEAD_SHA"
+              scope_base="$PR_BASE_REF" scope_head="$PR_HEAD_SHA"
               if [ "$HOLD_DEPENDABOT" = true ] && [ "${PR_AUTHOR:-}" = "dependabot[bot]" ]; then
                 defer=true
                 reason="PR #$PR_NUMBER is a Dependabot update held while the hosted CI budget is exhausted; it runs on GitHub-hosted runners only, and the queue runs it once the budget is back"
@@ -182,6 +239,9 @@ jobs:
               fi
               ;;
             workflow_dispatch)
+              if [ "$REF_NAME" != "$QUEUE_BASE" ]; then
+                scope_base="$QUEUE_BASE" scope_head="$DISPATCH_SHA"
+              fi
               # The queue (as the owner, through CI_LIFECYCLE_PAT) only dispatches for
               # the front PR once it is up to date, so its dispatches pass the
               # checks below anyway; github-actions[bot] is the pre-PAT queue.
@@ -259,6 +319,9 @@ jobs:
           if [ -n "$older" ]; then
             defer=true
             reason="PR $older is ahead of #$PR_NUMBER in the PR queue and is not merged yet"
+            if [ "$kind" = waiting ]; then
+              next="This PR is not queued (neither auto-merge nor owner-authored), so the PR queue (pr-auto-update.yml) does not update or merge it, but it re-runs this CI once no queued PR is ahead."
+            fi
             finish
           fi
 

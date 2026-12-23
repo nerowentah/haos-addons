@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.4.2 (7b3371565ff0cdc620c90cf018cd0049b39cf8b0)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.5.0 (b9e060c08b372d0f4f87a38b939c252f0a529ca1)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -82,6 +82,20 @@ name: Shared PR Auto-Update
 # CI is only ever dispatched once the head contains the latest base. QUEUE-FRONT:
 # shared-pr-queue.yml defers pull_request runs and hand-made dispatches with the
 # same pick, so CI only ever runs for the PR this job would choose.
+#
+# Cancelled CI on the front PR (a run cancelled by hand, a job over its time
+# limit) neither passes nor fails. The queue re-runs that run once, by its own id:
+# a dispatch would not do, because GitHub wants a check run and a commit status of
+# the same name to pass both. Cancelled again (run attempt 2), the PR leaves the
+# line like one with failed checks.
+#
+# Waiting PRs: the gate also defers a PR that is not queued (neither auto-merge
+# nor owner-authored: a Dependabot major, someone else's PR) while an older queued
+# PR is open. Once none is, the queue re-runs the PR's own deferred pull_request
+# run, oldest PR first and one per pass. A re-run, never a dispatch: it keeps the
+# event, so the caller's trust checks and the runner choice stay those of the PR.
+# The queue does not update, label or merge such a PR. Bounded: a run that has
+# already run is left alone, and one deferred again stops at attempt 3.
 #
 # Callers trigger on `workflow_run` of the CI workflows: when the front PR's CI
 # completes green, this job waits up to 2 min for the auto-merge and then serves
@@ -189,11 +203,14 @@ jobs:
 
           # statusCheckRollup mixes check runs ({name, status, conclusion}) and
           # commit statuses ({context, state}); the queue's own copies of
-          # dispatched results are statuses. Read both as check runs.
+          # dispatched results are statuses. Read both as check runs. An ERROR that
+          # links to a run is mirror_dispatch's copy of a cancelled job.
           norm() {
-            jq -c 'map(.statusCheckRollup |= map(if has("context") then {name: .context,
+            jq -c 'map(.statusCheckRollup |= map(if has("context") then {name: .context, isStatus: true,
               status: (if .state == "PENDING" or .state == "EXPECTED" then "IN_PROGRESS" else "COMPLETED" end),
-              conclusion: (if .state == "ERROR" then "FAILURE" else .state end),
+              conclusion: (if .state != "ERROR" then .state
+                elif (.targetUrl // "") | test("/actions/runs/[0-9]+") then "CANCELLED" else "FAILURE" end),
+              detailsUrl: .targetUrl,
               completedAt: (.startedAt // .createdAt // "")} else . end))'
           }
           reread() { # <pr> -> the PR as listed, with a fresh rollup
@@ -218,14 +235,57 @@ jobs:
           }
 
           # Failed reusable-workflow checks ("<caller> / <job>", the shape every
-          # required check has) on the PR's head. Latest run per name only: a
-          # green re-run or dispatch supersedes an earlier failure.
+          # required check has) on the PR's head. Latest result per name and kind
+          # only: a green re-run supersedes an earlier failure, but a green status
+          # does not supersede a failed check run of the same name (or the other
+          # way round), because GitHub requires both to pass.
+          LATEST='[.statusCheckRollup[]? | select((.name // "") | contains(" / "))]
+            | group_by([.name, .isStatus // false]) | map(max_by(.completedAt // .startedAt // ""))'
           red_checks() {
-            jq -r '[.statusCheckRollup[]?
-              | select((.name // "") | contains(" / "))]
-              | group_by(.name) | map(max_by(.completedAt // .startedAt // ""))
+            jq -r "$LATEST"'
               | map(select(.conclusion == "FAILURE" or .conclusion == "TIMED_OUT" or .conclusion == "STARTUP_FAILURE") | .name)
-              | join(", ")' <<<"$1"
+              | unique | join(", ")' <<<"$1"
+          }
+
+          # The runs of DISPATCH_WORKFLOWS behind the head's cancelled checks, one
+          # "<run id> <attempt>" per line; attempt 99 when the run was deleted.
+          cancelled_runs() {
+            local id run
+            for id in $(jq -r "$LATEST"' | map(select(.conclusion == "CANCELLED") | .detailsUrl // ""
+              | capture("/actions/runs/(?<id>[0-9]+)").id) | unique | .[]' <<<"$1"); do
+              if ! run=$(gh api "repos/$REPO/actions/runs/$id" \
+                --jq '"\(.run_attempt) \(.path | split("/") | last | sub("@.*$"; ""))"' 2>&1); then
+                grep -q 'HTTP 404' <<<"$run" && { echo "$id 99"; continue; }
+                echo "::error::could not read run $id: $run" >&2
+                return 1
+              fi
+              run=$(grep -E '^[0-9]+ [^ ]+$' <<<"$run" | tail -n 1) # without the warning of a retry
+              case " $DISPATCH_WORKFLOWS " in *" ${run#* } "*) echo "$id ${run%% *}" ;; esac
+            done
+          }
+
+          # Re-runs all jobs of a finished run. Fails when GitHub never will (the run
+          # is gone or older than a month); any other error ends this queue run, and
+          # the next one tries again.
+          rerun() { # <run id>
+            local out
+            out=$(gh api -X POST "repos/$REPO/actions/runs/$1/rerun" 2>&1) && return 0
+            grep -qi 'already running' <<<"$out" && return 0
+            if grep -qE 'HTTP 404|over a month ago' <<<"$out"; then
+              echo "::notice::Run $1 can no longer be re-run: $out"
+              return 1
+            fi
+            echo "::error::could not re-run $1: $out"
+            exit 1
+          }
+
+          # Whether the gate deferred a run (its jobs on stdin): the gate succeeded
+          # and every other "<caller> / <job>" was skipped, so nothing was tested. A
+          # workflow without the gate never defers.
+          is_deferred() {
+            jq -e '[.jobs[] | select(.name | contains(" / "))]
+              | any(.[]; (.name | endswith(" / gate")) and .conclusion == "success")
+                and all(.[]; (.name | endswith(" / gate")) or .conclusion == "skipped")' >/dev/null
           }
 
           # The queue's own notes on a PR, newest last: hidden markers in its
@@ -277,15 +337,27 @@ jobs:
           # Copies the latest finished dispatched run of each DISPATCH_WORKFLOWS
           # on <sha> to the head as commit statuses, one per "<caller> / <job>"
           # (see the header: GitHub does not count workflow_dispatch checks on a
-          # PR). Skipped jobs pass, as a skipped check does. Statuses already
-          # posted with the same state and run are not repeated. The trust is
-          # the run's own: a PR's code decides its pull_request checks as well.
+          # PR). A run the gate deferred is passed over: its skipped jobs would
+          # overwrite the failure of an earlier real run. Skipped jobs pass, as a
+          # skipped check does, unless a job had already failed (or been cancelled)
+          # when they were skipped: that job may be the one they need, so they get
+          # its result. A status is not repeated while it is the latest one of its
+          # name. The trust is the run's own: a PR's code decides its pull_request
+          # checks as well.
           mirror_dispatch() { # <sha> -> how many statuses it posted
-            local posted=0 have id wf url conclusion name state
-            have=$(gh api "repos/$REPO/commits/$1/statuses?per_page=100" --jq '.[] | "\(.context)\t\(.state)\t\(.target_url)"')
+            local posted=0 have runs id wf url conclusion name state jobs copied=" "
+            have=$(gh api "repos/$REPO/commits/$1/statuses?per_page=100" \
+              --jq 'group_by(.context) | map(max_by(.id)) | .[] | "\(.context)\t\(.state)\t\(.target_url)"') || return 1
+            runs=$(gh api "repos/$REPO/actions/runs?head_sha=$1&event=workflow_dispatch&status=completed&per_page=100" \
+              --jq '.workflow_runs | sort_by(-.run_number) | .[]
+                | "\(.id)\t\(.path | split("/") | last | sub("@.*$"; ""))\t\(.html_url)"') || return 1
             while IFS=$'\t' read -r id wf url; do
               [ -n "$id" ] || continue
               case " $DISPATCH_WORKFLOWS " in *" $wf "*) ;; *) continue ;; esac
+              case "$copied" in *" $wf "*) continue ;; esac
+              jobs=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100") || return 1
+              is_deferred <<<"$jobs" && continue
+              copied="$copied$wf "
               while IFS=$'\t' read -r conclusion name; do
                 case "$name" in *" / "*) ;; *) continue ;; esac
                 case "$conclusion" in
@@ -298,10 +370,16 @@ jobs:
                 gh api -X POST "repos/$REPO/statuses/$1" -f state="$state" -f context="$name" \
                   -f target_url="$url" -f description="From the PR queue's dispatched run" >/dev/null
                 posted=$((posted + 1))
-              done < <(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | "\(.conclusion)\t\(.name)"')
-            done < <(gh api "repos/$REPO/actions/runs?head_sha=$1&event=workflow_dispatch&status=completed&per_page=100" \
-              --jq '.workflow_runs | group_by(.path) | map(max_by(.run_number)) | .[]
-                | "\(.id)\t\(.path | split("/") | last | sub("@.*$"; ""))\t\(.html_url)"')
+              done < <(jq -r '
+                def ended(f): [.jobs[] | select(.conclusion | f) | .completed_at // ""];
+                ended(. == "failure" or . == "timed_out" or . == "startup_failure") as $failed
+                | ended(. == "cancelled") as $cancelled
+                | .jobs[] | (.completed_at // "~") as $at
+                | (if .conclusion != "skipped" then .conclusion
+                  elif any($failed[]; . <= $at) then "failure"
+                  elif any($cancelled[]; . <= $at) then "cancelled"
+                  else "skipped" end) + "\t" + .name' <<<"$jobs")
+            done <<<"$runs"
             echo "$posted"
           }
 
@@ -349,21 +427,69 @@ jobs:
                 [ "$ms" != DIRTY ] && [ "$ms" != UNKNOWN ] && unblock "$n" "no more merge conflicts"
                 ;;
               red)
-                [ -z "$(running_ci "$head")" ] && [ "$(mirror_dispatch "$head")" -gt 0 ] && pr=$(reread "$n")
-                [ -z "$(red_checks "$pr")" ] && unblock "$n" "its failed checks were re-run green"
+                if [ -z "$(running_ci "$head")" ]; then
+                  posted=$(mirror_dispatch "$head")
+                  if [ "$posted" -gt 0 ]; then pr=$(reread "$n"); fi
+                fi
+                cancelled=$(cancelled_runs "$pr")
+                [ -z "$(red_checks "$pr")$cancelled" ] && unblock "$n" "its failed checks were re-run green"
                 ;;
               workflows) [ "$(behind_by "$head")" -eq 0 ] && unblock "$n" "it is up to date with $BASE" ;;
             esac
           done
 
+          list_open() {
+            GH_TOKEN="$READ_TOKEN" gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
+              --json number,headRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,statusCheckRollup,labels | norm
+          }
           # Queued PRs, oldest first. QUEUE-RULE: the select() line must stay
-          # identical to shared-pr-queue.yml's (check-workflows.mjs). Re-read so
-          # PRs unblocked above count.
-          prs=$(GH_TOKEN="$READ_TOKEN" gh pr list --repo "$REPO" --base "$BASE" --state open --limit 100 \
-            --json number,headRefName,headRefOid,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,statusCheckRollup,labels |
+          # identical to shared-pr-queue.yml's (check-workflows.mjs).
+          queued_of() { # <list_open output>
             jq -c --arg owner "$OWNER" --arg l "$BLOCK_LABEL" --argjson hold "$HOLD_DEPENDABOT" '[.[]
               | select((.isDraft | not) and (.isCrossRepository | not) and ([.labels[].name] | index($l) | not) and (($hold and .author.login == "app/dependabot") | not) and (.autoMergeRequest != null or .author.login == $owner))]
-              | sort_by(.number)' | norm)
+              | sort_by(.number)' <<<"$1"
+          }
+
+          # CI for a waiting PR (see the header): re-runs the deferred pull_request
+          # runs of the oldest one with no queued PR ahead of it. <passed> holds the
+          # queued PRs this run is done with (merged, closed or blocked), which the
+          # list may still show.
+          serve_waiting() { # <list_open output> <JSON array of passed numbers>
+            local front n sha runs id wf status attempt jobs hit
+            front=$(queued_of "$1" | jq --argjson passed "$2" '([.[].number] - $passed) | first')
+            while read -r n sha; do
+              [ -n "$n" ] || continue
+              runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100" \
+                --jq '.workflow_runs | group_by(.path) | map(max_by(.run_number)) | .[]
+                  | "\(.id) \(.path | split("/") | last | sub("@.*$"; "")) \(.status) \(.run_attempt // 1)"')
+              hit=false
+              while read -r id wf status attempt; do
+                case " $DISPATCH_WORKFLOWS " in *" ${wf:-none} "*) ;; *) continue ;; esac
+                [ "$status" = completed ] || continue
+                jobs=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100")
+                is_deferred <<<"$jobs" || continue
+                if [ "$attempt" -ge 3 ]; then
+                  echo "::notice::PR #$n: $wf was deferred on $attempt attempts; not re-running it. Push to the PR to start over."
+                  continue
+                fi
+                # In a subshell: whatever stops this re-run must not stop the queue.
+                if (rerun "$id"); then hit=true; fi
+              done <<<"$runs"
+              if [ "$hit" = true ]; then
+                echo "PR #$n is not queued and no queued PR is ahead of it: re-ran its deferred CI."
+                return 0
+              fi
+            done <<<"$(jq -r --arg owner "$OWNER" --arg s "$SENTINEL" --argjson hold "$HOLD_DEPENDABOT" --argjson front "$front" '
+              map(select((.isCrossRepository | not) and (.isDraft | not) and .autoMergeRequest == null and .author.login != $owner
+                and (($hold and .author.login == "app/dependabot") | not) and .mergeStateStatus != "DIRTY"
+                and ($front == null or .number < $front) and all(.statusCheckRollup[]?; .name != $s or .conclusion == "CANCELLED")))
+              | sort_by(.number) | .[] | "\(.number) \(.headRefOid)"' <<<"$1")"
+          }
+
+          # Re-read so PRs unblocked above count.
+          listed=$(list_open)
+          prs=$(queued_of "$listed")
+          serve_waiting "$listed" '[]'
 
           # QUEUE-FRONT: strict order. Only the OLDEST queued PR is served and the
           # queue never skips a healthy one: a newer PR moves up only when the
@@ -391,13 +517,31 @@ jobs:
                 echo "PR #$number is up to date and its CI is queued or running ($running); waiting for it."
                 exit 0
               fi
-              if [ "$(mirror_dispatch "$sha")" -gt 0 ]; then
+              posted=$(mirror_dispatch "$sha")
+              if [ "$posted" -gt 0 ]; then
                 echo "PR #$number: copied its dispatched CI results to $sha as commit statuses."
                 next=$(reread "$number")
               fi
               red=$(red_checks "$next")
               if [ -n "$red" ]; then
                 block "$number" red "$sha" "these checks failed on its up-to-date head: $red"
+                continue
+              fi
+              # Cancelled is neither green nor red: re-run it once (see the header).
+              cancelled=$(cancelled_runs "$next")
+              if [ -n "$cancelled" ]; then
+                again=$(awk '$2 >= 2 { print $1; exit }' <<<"$cancelled")
+                if [ -z "$again" ]; then
+                  while read -r id _; do
+                    if rerun "$id"; then
+                      echo "PR #$number: CI run $id was cancelled; re-ran it."
+                    else
+                      again=$id
+                    fi
+                  done <<<"$cancelled"
+                fi
+                [ -n "$again" ] || exit 0
+                block "$number" red "$sha" "its CI run $again was cancelled, and the queue re-runs a cancelled run only once, within a month"
                 continue
               fi
               if [ "$(jq --arg s "$SENTINEL" '[.statusCheckRollup[]? | select(.name == $s)] | length > 0' <<<"$next")" = true ]; then
@@ -514,6 +658,7 @@ jobs:
             exit 0
           done
           echo "No open queued PRs."
+          serve_waiting "$(list_open)" "$(jq -c 'map(.number)' <<<"$prs")"
 
   # Hosted-budget guard. The plan's included Actions usage is a monthly dollar
   # amount, and once it is used up GitHub stops every hosted job of the account's

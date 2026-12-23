@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.4.2 (7b3371565ff0cdc620c90cf018cd0049b39cf8b0)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.5.0 (b9e060c08b372d0f4f87a38b939c252f0a529ca1)
 # .github/workflows/shared-red-run-audit.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -10,8 +10,8 @@ name: Shared Red Run Audit
 # contents: read and issues: write.
 #
 
-# Weekly: opens (or updates) one issue listing workflow runs from the last 7 days
-# that did not succeed, are older than 24h, and have no explanation. A run is
+# Weekly: opens (or updates) one issue listing workflow runs from the last 9 days
+# (WINDOW_DAYS) that did not succeed, are older than 24h, and have no explanation. A run is
 # explained - and therefore not reported - when any of these hold:
 #
 #   - a later success of the same workflow on the same branch supersedes it, or
@@ -66,17 +66,40 @@ jobs:
           REPO: ${{ github.repository }}
           AUDIT_LABEL: ci-audit
           RUNBOOK: ${{ inputs.runbook }}
+          # Longer than the week between two audits, because a run in its 24 h grace
+          # is left to the next audit: 7 days + 24 h, plus room for a late cron. With
+          # 7 days, every run from the 24 h before an audit was never reported; 8 days
+          # still left a gap when the audits of 2026-12-07 19:51 and 2026-12-15 02:03
+          # ran 7.26 days apart.
+          WINDOW_DAYS: 9
         run: |
           set -euo pipefail
-          since=$(date -u -d '7 days ago' +%FT%TZ)
-          cutoff=$(date -u -d '24 hours ago' +%FT%TZ)
+          now=$(date -u +%s)
+          at() { date -u -d "@$1" +%FT%TZ; }
+          since=$(at $((now - WINDOW_DAYS * 86400)))
+          cutoff=$(at $((now - 86400)))
           title="Red Run Audit: unexplained non-success runs"
           label="$AUDIT_LABEL"
 
           # Full timestamps, passed with -f so they survive URL encoding: a bare
           # date is compared at day granularity, which silently drops the first day.
-          gh api --method GET --paginate -f per_page=100 -f "created=>$since" \
-            "repos/$REPO/actions/runs" --jq '.workflow_runs[]' | jq -s . > runs.json
+          # One query per day: GitHub returns at most 1,000 runs of a filtered list,
+          # and busy weeks come close. The days share their boundary second, and new
+          # runs shift the pages meanwhile, so runs are de-duplicated by id.
+          : > runs.ndjson
+          for ((d = WINDOW_DAYS; d > 0; d--)); do
+            from=$(at $((now - d * 86400)))
+            to=$(at $((now - (d - 1) * 86400)))
+            gh api --method GET --paginate -f per_page=100 -f "created=$from..$to" \
+              "repos/$REPO/actions/runs" --jq '.workflow_runs[]
+                | {id, name, workflow_id, head_branch, event, conclusion, created_at, html_url}' > day.ndjson
+            count=$(wc -l < day.ndjson)
+            if [ "$count" -ge 1000 ]; then
+              echo "::warning::$count runs from $from to $to: GitHub lists no more than 1,000, so some may be missing from this audit."
+            fi
+            cat day.ndjson >> runs.ndjson
+          done
+          jq -s 'unique_by(.id)' runs.ndjson > runs.json
 
           # Candidate: failed or cancelled, older than the grace window, and not
           # superseded by a later success of the same workflow on the same branch.
@@ -117,7 +140,7 @@ jobs:
             echo "No unexplained non-success runs." >> "$GITHUB_STEP_SUMMARY"
             if [ -n "$existing" ]; then
               gh issue close "$existing" --repo "$REPO" \
-                --comment "Audit $(date -u +%F): no unexplained non-success runs in the last 7 days."
+                --comment "Audit $(date -u +%F): no unexplained non-success runs in the last $WINDOW_DAYS days."
             fi
             exit 0
           fi
