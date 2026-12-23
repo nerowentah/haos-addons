@@ -7,7 +7,10 @@ name: Dependabot Auto-Approval
 # pull_request_target on public repositories by default, and every run here
 # ended in startup_failure. A Dependabot pull_request run gets the write
 # GITHUB_TOKEN the job's `permissions:` asks for, which is all the approval and
-# auto-merge need; no PR code is checked out or run either way.
+# auto-merge need. The PR is never checked out, but the workflow files, and the
+# actions they pin, do come from it. So a PR that could change them must not get
+# this job: dependabot.yml keeps version updates out of this file and the
+# shared-*.yml copies, and the condition below skips majors and security updates.
 on:
   pull_request:
     types: [opened, reopened]
@@ -17,6 +20,13 @@ permissions:
 
 jobs:
   auto-approve:
+    # Left for a person: base image updates, which need a version bump in every
+    # app, and action updates outside the grouped minor and patch PR
+    # (dependabot/github_actions/actions-<hash>).
+    if: >-
+      !startsWith(github.head_ref, 'dependabot/docker/') &&
+      (!startsWith(github.head_ref, 'dependabot/github_actions/') ||
+      startsWith(github.head_ref, 'dependabot/github_actions/actions-'))
     permissions:
       contents: write
       pull-requests: write

@@ -59,6 +59,11 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
     s6 layout; mypy; ruff; the tests. Run a leg locally with `bash .github/scripts/ci-tests.sh <leg>`.
   - `builder.yml` builds each changed app for aarch64 and amd64.
   - `codeql.yml` runs static analysis.
+  - Required to merge: `shared-ci / lint`, `secrets-scan`, `gap-linting` and `test-result`, plus
+    `builder / Initialize builds` and `builder / Image builds`. CodeQL and the app config linter are not required.
+    `.github/rulesets/branch-main.json` is a copy of the live ruleset: change both.
+  - `red-run-audit.yml` runs weekly. It lists failed runs nobody explained, and fails when an app's `config.yaml`
+    version has no public image (`.github/scripts/check-images.sh`).
 
 ## Git and pull requests
 
@@ -88,7 +93,8 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
 - **Secrets in logs**: do not log or display passwords, tokens or account-specific URLs. Use the shared
   `redact.py`.
 - **Dependencies**: do not add a Python package, Alpine package, base image or GitHub Action without asking.
-  Actions are pinned to a commit and base images to a digest.
+  Actions are pinned to a commit and base images to a digest. Dependabot's base image PRs are never auto-merged:
+  add the version bumps and changelog entries to the PR first.
 - **Build scope**: do not widen it. CI builds only changed apps (`changed-apps.sh`). Only edits to
   `builder-jobs.yml` or `build-app.yml` test-build every app, and those builds never publish.
 - **Public repository**: no self-hosted runners. CI on a fork PR from an outside contributor waits for approval.

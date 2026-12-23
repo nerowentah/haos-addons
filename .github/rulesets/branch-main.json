@@ -58,7 +58,13 @@
             "context": "shared-ci / gap-linting"
           },
           {
+            "context": "shared-ci / test-result"
+          },
+          {
             "context": "builder / Initialize builds"
+          },
+          {
+            "context": "builder / Image builds"
           }
         ],
         "strict_required_status_checks_policy": true

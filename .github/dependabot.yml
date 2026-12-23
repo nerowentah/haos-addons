@@ -5,8 +5,14 @@ version: 2
 # `rebase-strategy: disabled` everywhere: with `auto`, every push to main
 # rebases each open bot PR and re-runs its multi-arch image build.
 updates:
+  # exclude-paths: the shared-*.yml copies change only with a platform release,
+  # and auto-approve.yml runs with a write token. It covers version updates only;
+  # auto-approve.yml skips the security ones.
   - package-ecosystem: "github-actions"
     directory: "/"
+    exclude-paths:
+      - ".github/workflows/auto-approve.yml"
+      - ".github/workflows/shared-*.yml"
     schedule:
       interval: "monthly"
       time: "03:00"
@@ -30,7 +36,8 @@ updates:
 
   # One entry for every app folder (each image is still built from its own
   # folder). group-by emits one PR per base image across all of them, so a
-  # shared base-image bump is reviewed once instead of once per app.
+  # shared base-image bump is reviewed once instead of once per app. It is never
+  # auto-merged: add the version bumps and changelog entries to its branch first.
   - package-ecosystem: "docker"
     directories:
       - "/token-manager"
@@ -60,11 +67,12 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # No update-types: a new digest of the same tag is neither minor nor patch,
+      # and Dependabot would drop it.
       docker-images:
         applies-to: version-updates
         group-by: dependency-name
         patterns: ["*"]
-        update-types: ["minor", "patch"]
 
   # requirements-dev.txt: only the tools move. The libraries mirror the
   # versions of the Alpine packages in the images and change with the base image.
