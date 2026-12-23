@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.5.0 (b9e060c08b372d0f4f87a38b939c252f0a529ca1)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.6.0 (2e0c57907d61da165c69d589912a0232b319d781)
 # .github/workflows/shared-pr-queue.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -67,10 +67,9 @@ name: Shared PR Queue Gate
 # its CI. A Dependabot PR without auto-merge (a semver major) is not queued; the
 # queue re-runs its deferred run then, like any other waiting PR's.
 #
-# Public repositories never defer (except the `closed` run above): GitHub-hosted
-# CI is free there and no self-hosted runner is involved, so every PR gets CI at
-# once. The queue still updates and merges PRs in number order; a run on a PR
-# that falls behind is thrown away, at no cost.
+# Public repositories follow the same order (since v2.6.0). Their GitHub-hosted CI
+# is free, but the strict rule applies there too: a newer PR's run is thrown away
+# when the PR ahead merges, and its CI runs again after the update.
 #
 # Fails open: any API error yields defer=false. A wrong "run" only costs a CI
 # run; a wrong "defer" would leave a PR without checks. A held Dependabot PR's
@@ -152,8 +151,6 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           QUEUE_BASE: ${{ github.event.repository.default_branch || 'main' }}
-          # 'false' in a public repository; unset is read as private (the deferring path).
-          REPO_PRIVATE: ${{ github.event.repository.private }}
           # Set by shared-pr-auto-update.yml on a front PR that cannot merge as
           # it stands (conflicts, failed checks, an update the token may not make).
           BLOCK_LABEL: queue-blocked
@@ -274,11 +271,6 @@ jobs:
               finish
               ;;
           esac
-
-          if [ "${REPO_PRIVATE:-true}" = false ]; then
-            reason="public repository: GitHub-hosted CI is free, so every PR runs at once (the queue still merges in order)"
-            finish
-          fi
 
           if ! prs=$(gh pr list --repo "$REPO" --base "$QUEUE_BASE" --state open --limit 100 \
             --json number,isDraft,isCrossRepository,autoMergeRequest,author,mergeStateStatus,labels); then

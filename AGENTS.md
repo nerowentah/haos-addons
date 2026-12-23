@@ -67,8 +67,8 @@ The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run
   enforces the format.
 - Branch from `main` and open a PR to `main`. Never push to `main`.
 - A PR that touches any Markdown file lints every `.md` in the repository, so keep all Markdown lint-clean.
-- PR queue: this repository is public, so GitHub-hosted CI is free and every PR gets its CI run at once. The queue
-  still brings the oldest queued PR (owner-authored, or with auto-merge armed) up to date with `main`, one at a time.
+- PR queue: only the oldest queued PR (owner-authored, or with auto-merge armed) that is up to date with `main` gets
+  a CI run. The queue brings PRs up to date one at a time.
   - Nudge the queue with `gh workflow run pr-auto-update.yml`.
   - A green PR that nobody merges blocks every newer PR.
   - After the queue updates a branch, do not approve the held `action_required` run.
