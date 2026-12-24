@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.22
+
+- Internal code cleanup for a newer type checker. Nothing changes for you.
+
 ## 0.1.21
 
 - Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.
