@@ -51,3 +51,4 @@ jobs:
     with:
       labels-linux: '["ubuntu-latest"]'
       languages: '["actions","javascript-typescript","python"]'
+      config-file: ./.github/codeql/codeql-config.yml

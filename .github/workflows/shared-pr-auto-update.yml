@@ -1,4 +1,4 @@
-# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.6.0 (2e0c57907d61da165c69d589912a0232b319d781)
+# GENERATED - DO NOT EDIT. Vendored from nerowentah/scripts v2.7.0 (2f1260385a012b65d37d78ff8055642bdb043ff8)
 # .github/workflows/shared-pr-auto-update.yml by .github/ci/vendor-platform.mjs: this repository is
 # public and cannot call the private platform repository. Composite actions
 # are expanded inline (0 step(s)). Re-run the script on a platform release.
@@ -663,7 +663,7 @@ jobs:
   # Hosted-budget guard. The plan's included Actions usage is a monthly dollar
   # amount, and once it is used up GitHub stops every hosted job of the account's
   # private repositories ("recent account payments have failed or your spending
-  # limit needs to be increased", 2026-12-11) - the gate and update jobs every
+  # limit needs to be increased") - the gate and update jobs every
   # PR's CI needs included. This job sets this repository's CI_HOSTED_BUDGET
   # variable, which jobs read when their run starts: with 'exhausted',
   # shared-runner-setup.yml gives trusted events the self-hosted labels and the
@@ -681,12 +681,10 @@ jobs:
   #   - the allowance left is no more than the reserve. Allowance: the plan's
   #     amount in ACTIONS_INCLUDED_USD, the plan read with the queue token;
   #     CI_HOSTED_LIMIT_USD overrides it. Spend: the private repositories' gross
-  #     for the calendar month (the allowance resets on the 1st: November 2026
-  #     peaked at $15.66 unblocked, December passed $18 on the 11th). Reserve:
+  #     for the calendar month (the allowance resets on the 1st). Reserve:
   #     the largest single day of private spend in the last 7 days, and at least
   #     (100 - CI_HOSTED_THRESHOLD_PCT) % of the allowance. GitHub's own block
-  #     lags by hours (2026-12-11: $8.96 that day, blocked from 19:26 UTC), so a
-  #     fixed 5 % margin was too thin on a burst day.
+  #     lags by hours, so a fixed 5 % margin is too thin on a burst day.
   # Otherwise 'ok'. A new month has no spend and no refusals, so its first run
   # sets 'ok' back. With an unknown plan and no override only refusals switch.
   #
