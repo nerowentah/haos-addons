@@ -154,7 +154,7 @@ def edit_path(kind: LinkKind, entity_id: str, state: Mapping[str, object] | None
     item_id = attrs.get("id") if isinstance(attrs, dict) else None
     if kind == "script":
         return f"/config/script/edit/{entity_id.partition('.')[2]}"
-    if kind in ("automation", "scene") and item_id:
+    if item_id:
         return f"/config/{kind}/edit/{item_id}"
     return None
 
