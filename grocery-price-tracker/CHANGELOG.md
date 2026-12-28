@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.3
+
+- Adding store pages no longer fails with "already running" while another add is waiting. Before, **Add** on
+  the inventory saved the row and then reported the error, so trying again made a second row.
+
 ## 0.9.2
 
 - **Lighter panel.** While nothing changes, an open panel gets a very short answer on each 5-second refresh, not the whole page again. The panel also starts without a host name lookup, and it clears a "Cannot reach the app" message as soon as the app answers.

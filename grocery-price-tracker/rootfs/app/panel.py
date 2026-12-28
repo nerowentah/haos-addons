@@ -1624,7 +1624,8 @@ def _linked_item(app: App, args: PanelArgs) -> int | None:
 def _add_urls(app: App, urls: list[str], item_id: int | None) -> str:
     """Track store pages for one item (any shop: an unknown one becomes a custom vendor); each is read now."""
 
-    app.enqueue(f"Add {len(urls)} product URLs", lambda: app.job_add_urls(urls, item_id))
+    # The label only counts the URLs, so two different adds share it: never refuse one as a repeat.
+    app.enqueue(f"Add {len(urls)} product URLs", lambda: app.job_add_urls(urls, item_id), unique=False)
     return f"Adding and reading {len(urls)} product URL{'s' if len(urls) != 1 else ''}…"
 
 
