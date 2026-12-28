@@ -195,6 +195,30 @@ class CompareTest(unittest.TestCase):
         self.assertEqual((best_my.store, best_my.price), ("Jaya Grocer", 7.49))
         self.assertEqual(best_sg.price, 3.10)  # never compared with ringgit
 
+    def test_packs_of_different_sizes_are_ranked_by_unit_price(self) -> None:
+        with self.db.tx() as conn:
+            for suffix, size, unit in (
+                ("bites.com.my/products/milk", "2L", 4.0),
+                ("grocer.com/products/milk", "1L", 7.49),
+            ):
+                conn.execute(
+                    "UPDATE offers SET size = ?, unit_price = ?, unit_label = 'L' WHERE url LIKE ?",
+                    (size, unit, f"%{suffix}"),
+                )
+            conn.execute("UPDATE offers SET size = '1L', unit_price = 3.1, unit_label = 'L' WHERE url LIKE '%.sg/%'")
+        milk = next(p for p in self.build() if p.item.id == self.milk)
+        self.assertTrue(milk.by_unit and milk.sizes_differ)
+        best = milk.best_value(None, "MYR")
+        assert best is not None
+        self.assertEqual((best.store, best.size), ("Village Grocer (Bites)", "2 L"))  # dearer pack, cheaper litre
+
+    def test_an_unknown_size_falls_back_to_the_pack_price(self) -> None:
+        milk = next(p for p in self.build() if p.item.id == self.milk)
+        self.assertFalse(milk.by_unit)
+        best = milk.best_value(None, "MYR")
+        assert best is not None
+        self.assertEqual(best.price, 7.49)
+
     def test_stale_out_of_stock_and_failed_offers_are_not_ranked(self) -> None:
         jaya_milk = next(o for o in self.db.offers() if o.url.endswith("jayagrocer.com/products/milk"))
         with self.db.tx() as conn:

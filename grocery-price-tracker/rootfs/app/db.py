@@ -21,7 +21,7 @@ from pathlib import Path
 
 from config import DATA_DB, SHARE_DB
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 COUNTRIES = ("MY", "SG")
 CURRENCY = {"MY": "MYR", "SG": "SGD"}
 SYMBOL = {"MYR": "RM", "SGD": "S$"}
@@ -211,6 +211,7 @@ class Offer:
     last_ok: str | None
     next_check: str | None
     manual: bool = False
+    fails: int = 0  # failed checks in a row
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,6 +338,7 @@ def _offer(row: sqlite3.Row) -> Offer:
         last_ok=row["last_ok"],
         next_check=row["next_check"],
         manual=bool(row["manual"]),
+        fails=row["fails"],
     )
 
 
@@ -437,6 +439,11 @@ class Database:
         if version < 5:  # noqa: PLR2004 - schema version
             # inventory barcodes and the stock journal (what was bought, used or corrected)
             self._conn.executescript(f"BEGIN; {_SCHEMA_V5} PRAGMA user_version = 5; COMMIT;")
+        if version < 6:  # noqa: PLR2004 - schema version
+            # fails: failed checks in a row, which spaces out the retries of a page that stays unreadable
+            self._conn.executescript(
+                "BEGIN; ALTER TABLE offers ADD COLUMN fails INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 6; COMMIT;"
+            )
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -677,7 +684,7 @@ class Database:
         try:
             with self.tx() as conn:
                 conn.execute(
-                    "UPDATE offers SET url = ?, item_id = ?, status = 'unchecked', next_check = ? WHERE id = ?",
+                    "UPDATE offers SET url = ?, item_id = ?, status = 'unchecked', fails = 0, next_check = ? WHERE id = ?",
                     (url, item_id, now_iso(), offer_id),
                 )
         except sqlite3.IntegrityError as err:
@@ -765,14 +772,14 @@ class Database:
             changed = price is not None and (row["price"] != price or row["regular_price"] != regular_price)
             if price is None:
                 conn.execute(
-                    "UPDATE offers SET status = ?, status_reason = ?, valid = ?, last_checked = ?, next_check = ?"
-                    " WHERE id = ?",
-                    (status, reason[:500], int(valid), at, next_check, offer_id),
+                    "UPDATE offers SET status = ?, status_reason = ?, valid = ?, last_checked = ?, next_check = ?,"
+                    " fails = CASE WHEN ? = 'ok' THEN 0 ELSE fails + 1 END WHERE id = ?",
+                    (status, reason[:500], int(valid), at, next_check, status, offer_id),
                 )
                 return False
             conn.execute(
                 "UPDATE offers SET status = ?, status_reason = ?, valid = ?, last_checked = ?, next_check = ?,"
-                " last_ok = ?, title = COALESCE(NULLIF(?, ''), title), price = ?, regular_price = ?,"
+                " fails = 0, last_ok = ?, title = COALESCE(NULLIF(?, ''), title), price = ?, regular_price = ?,"
                 " currency = COALESCE(NULLIF(?, ''), currency), size = COALESCE(NULLIF(?, ''), size),"
                 " unit_price = ?, unit_label = COALESCE(?, unit_label), in_stock = ?,"
                 " external_id = COALESCE(NULLIF(?, ''), external_id), parse_method = COALESCE(?, parse_method),"

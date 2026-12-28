@@ -34,6 +34,7 @@ _LOGGER = logging.getLogger(__name__)
 RUN_BUDGET = 120  # requests per scheduled run (robots.txt included)
 RUN_LIMIT = 40  # offers per scheduled run; the rest stay due for the next one
 RETRY_FAILED_HOURS = 24
+BACK_OFF_AFTER = 2  # failures in a row after which the daily run no longer retries early
 JITTER = 0.1  # +-10% of the interval
 CUSTOM_KEY = re.compile(r"[^a-z0-9]+")
 
@@ -222,11 +223,36 @@ class Checker:
         _LOGGER.debug("%s says %s; using %s (the store's country)", url, claimed, vendor.currency)
         return vendor.currency
 
+    def _retry_at(self, offer: Offer, result: CheckResult, now: dt.datetime) -> dt.datetime:
+        """When to read a failed page again: later each time it fails in a row.
+
+        A short wait the store names is used once, then a day, then the parse interval (a page that stays
+        unreadable costs no more than a readable one).
+        """
+
+        asked = dt.timedelta(seconds=result.retry_after or 0)
+        day = dt.timedelta(hours=RETRY_FAILED_HOURS)
+        later = max(dt.timedelta(days=self.parse_days()), day)
+        steps = [day, later]
+        if result.status == "rate_limited" and asked:
+            steps.insert(0, asked)
+        return now + max(steps[min(offer.fails, len(steps) - 1)], asked)
+
+    def _log_failure(self, offer: Offer, vendor: Vendor, result: CheckResult) -> None:
+        item = None if offer.item_id is None else self.db.item(offer.item_id)
+        _LOGGER.warning(
+            "%s: %s not read (%s): %s", vendor.name, item.name if item else offer.url, result.status, result.reason
+        )
+
     def check_offer(self, offer: Offer, vendor: Vendor) -> CheckResult:
-        """Check one tracked offer and save what was found."""
+        """Check one tracked offer and save what was found (nothing when the run has no requests left)."""
 
         result = self.read_with_retries(vendor, offer.url)
+        if result.status == "budget":
+            return result
         now = self.clock()
+        if not result.ok:
+            self._log_failure(offer, vendor, result)
         if offer.manual and not result.ok:
             # a hand-entered price stays as it is; only the reason of the failed read is shown
             self.db.record_check(
@@ -265,18 +291,12 @@ class Checker:
             if changed:
                 self._maybe_notify(offer, vendor, before, product)
             return result
-        if result.status == "rate_limited" and result.retry_after:
-            next_at = now + dt.timedelta(seconds=result.retry_after)
-        elif result.status == "budget":
-            next_at = now
-        else:
-            next_at = now + dt.timedelta(hours=RETRY_FAILED_HOURS)
         self.db.record_check(
             offer.id,
             status=result.status,
             reason=result.reason,
-            valid=result.status in {"rate_limited", "budget"} and bool(offer.valid),
-            next_check=iso(next_at),
+            valid=result.status == "rate_limited" and bool(offer.valid),
+            next_check=iso(self._retry_at(offer, result, now)),
             at=iso(now),
         )
         return result
@@ -299,32 +319,44 @@ class Checker:
         """Check the offers that are due; (checked, changed, failed)."""
 
         self.client.start_run(budget)
+        try:
+            return self._check_all(self.db.due_offers(iso(self.clock()), limit))
+        finally:
+            self.client.start_run(None)
+
+    def _check_all(self, offers: list[Offer]) -> tuple[int, int, int]:
+        """Check ``offers``, hosts taking turns; a host that limits or blocks is left alone for the rest."""
+
         vendors = {v.id: v for v in self.db.vendors()}
         checked = changed = failed = 0
         skip_hosts: set[str] = set()
-        try:
-            for offer in round_robin(self.db.due_offers(iso(self.clock()), limit)):
-                vendor = vendors.get(offer.vendor_id)
-                host = urlsplit(offer.url).hostname or ""
-                if vendor is None or host in skip_hosts:
-                    continue
-                before = offer.price
-                result = self.check_offer(offer, vendor)
-                checked += 1
-                if result.status == "budget":
-                    break
-                if result.status in {"rate_limited", "blocked"}:
-                    skip_hosts.add(host)  # the rest of this host waits; others go on
-                if result.ok and result.product is not None:
-                    changed += int(result.product.price != before)
-                else:
-                    failed += 1
-        finally:
-            self.client.start_run(None)
+        for offer in round_robin(offers):
+            vendor = vendors.get(offer.vendor_id)
+            host = urlsplit(offer.url).hostname or ""
+            if vendor is None or host in skip_hosts:
+                continue
+            before = offer.price
+            result = self.check_offer(offer, vendor)
+            if result.status == "budget":
+                break
+            checked += 1
+            if result.status in {"rate_limited", "blocked"}:
+                skip_hosts.add(host)  # the rest of this host waits; others go on
+            if result.ok and result.product is not None:
+                changed += int(result.product.price != before)
+            else:
+                failed += 1
         return checked, changed, failed
 
+    def _worth_retrying(self, offer: Offer, now: str) -> bool:
+        """A failed offer the daily run reads again: not one that keeps failing and is not due yet."""
+
+        if offer.manual or offer.status in {"ok", "unchecked"}:
+            return False
+        return offer.fails < BACK_OFF_AFTER or offer.next_check is None or offer.next_check <= now
+
     def validity(self, *, budget: int = RUN_BUDGET) -> dict[int, vendors_mod.Health]:
-        """Probe every enabled vendor and retry offers whose last check failed."""
+        """Probe every enabled vendor, then retry offers whose last check failed with the requests left."""
 
         self.client.start_run(budget)
         health: dict[int, vendors_mod.Health] = {}
@@ -333,13 +365,20 @@ class Checker:
                 if not vendor.enabled:
                     continue
                 found = self.adapter_for(vendor).probe(self.client, vendor)
+                if found.status == "budget":
+                    continue  # not looked at: the vendor keeps the status it had
                 health[vendor.id] = found
                 self.db.set_vendor_status(vendor.id, found.status, found.reason)
-                if found.status != "ok":
-                    continue
-                for offer in self.db.offers(vendor_id=vendor.id):
-                    if not offer.manual and offer.status not in {"ok", "unchecked"}:
-                        self.check_offer(offer, vendor)
+            now = iso(self.clock())
+            self._check_all(
+                [
+                    offer
+                    for offer in self.db.offers()
+                    if offer.vendor_id in health
+                    and health[offer.vendor_id].status == "ok"
+                    and self._worth_retrying(offer, now)
+                ]
+            )
         finally:
             self.client.start_run(None)
         return health
@@ -399,7 +438,7 @@ class Checker:
         added = read = duplicates = 0
         problems: list[str] = []
         known = {o.url for o in self.db.offers()}
-        for url in urls:
+        for url in map(vendors_mod.clean_url, urls):
             if url in known:
                 duplicates += 1
                 continue

@@ -178,6 +178,16 @@ class AdapterTest(unittest.TestCase):
         product = vendors.ShopifyAdapter().fetch(client, shop, gone_from_search)
         self.assertEqual((product.price, product.method), (7.49, "shopify-js"))
 
+    def test_a_product_the_search_misses_by_its_full_handle_is_searched_by_its_words(self) -> None:
+        transport = FakeTransport()
+        base = "https://www.bites.com.my/search/suggest.json?q="
+        shop = vendor("village-grocer", "shopify", "https://www.bites.com.my")
+        url = "https://www.bites.com.my/products/milklab-full-cream-dairy-milk-1l"
+        transport.add(base + "milklab%20full%20cream%20dairy%20milk%201l", '{"resources":{"results":{"products":[]}}}')
+        transport.add(base + "milklab%20full%20cream%20dairy&", fixture("shopify_suggest.json"))
+        product = vendors.ShopifyAdapter().fetch(polite(transport), shop, url)
+        self.assertEqual(product.method, "shopify-suggest")
+
     def test_an_outlet_is_read_from_its_own_host(self) -> None:
         outlet = replace(
             vendor("village-grocer", "shopify", "https://www.bites.com.my"), outlet="https://vgo.bites.com.my"

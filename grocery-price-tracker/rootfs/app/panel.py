@@ -46,6 +46,8 @@ STATUS_TEXT = {
 LOCATIONS = ("Pantry", "Fridge", "Freezer", "Bathroom", "Laundry", "Other")
 EXPIRY_SOON_DAYS = 3
 MAX_ROWS = 200
+# why a matrix cell has no price (N/A: no product page there)
+PROBLEMS = {"blocked": "Blocked", "gone": "Gone", "changed": "Unreadable", "down": "Failed", "rate_limited": "Waiting"}
 ITEM_ID = re.compile(r"\d{1,9}")
 SHOWN_BASKET_STORES = 5
 MAX_BULK_URLS = 40
@@ -633,13 +635,18 @@ def _cheapest_cards(view: View, baskets: Sequence[compare.Basket]) -> list[dict[
     return [items_card, baskets_card, split_card]
 
 
-def _matrix_cell(
-    view: View, row: compare.PriceRow | None, value: float | None, low: float | None, high: float | None
+def _matrix_cell(  # noqa: PLR0913, PLR0917 - one cell's parts
+    view: View,
+    row: compare.PriceRow | None,
+    value: float | None,
+    low: float | None,
+    high: float | None,
+    problem: str = "",
 ) -> dict[str, object]:
-    """One store's cell: its price, tinted when cheapest or dearest."""
+    """One store's cell: its price, size and unit price, tinted when cheapest or dearest."""
 
     if row is None:
-        return cell("N/A", tone="off")
+        return cell(PROBLEMS.get(problem, "N/A"), tone="off")
     if not row.usable:
         return cell(_money(row.currency, row.price), sub=row.note or "not current", tone="off")
     fill = ""
@@ -647,17 +654,44 @@ def _matrix_cell(
         fill = "good" if value <= low else "bad" if value >= high else ""
     return cell(
         _money(row.currency, row.price),
-        sub=_approx(view.rates, row.currency, row.price),
+        sub=_subs(
+            _approx(view.rates, row.currency, row.price),
+            row.size,
+            _unit(row.unit_price, row.unit_label, row.currency) if row.unit_price is not None else "",
+        ),
         fill=fill,
         flag="promo" if row.regular_price else "",
         url=row.url if row.url.startswith("https://") else "",
     )
 
 
+def _cheapest_cell(view: View, entry: compare.ItemPrices) -> dict[str, object]:
+    """The best buy of one item, saying what it was ranked by."""
+
+    row = entry.best_value(view.rates, view.display)
+    if row is None:
+        return cell("No price yet", tone="off")
+    approx = row.currency != view.display
+    value = view.rates.convert(row.price, row.currency, view.display) if approx and view.rates else row.price
+    if entry.by_unit and row.unit_price is not None:
+        basis = _unit(row.unit_price, row.unit_label, row.currency)
+    else:
+        basis = "sizes differ" if entry.sizes_differ else ""
+    return cell(
+        f"{'≈ ' if approx else ''}{_money(view.display, value)}",
+        chip=row.group or row.store,
+        sub=_subs(_money(row.currency, row.price) if approx else "", basis),
+        fill="best",
+        strong=True,
+    )
+
+
 def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Vendor]) -> list[dict[str, object]]:
     """The price comparison: one row per item, the cheapest first, then every store side by side."""
 
-    groups = compare.matrix_columns(vendors)
+    columns_all = compare.matrix_columns(vendors)
+    priced = {r.group for entry in view.prices for r in entry.rows}
+    groups = [g for g in columns_all if g.group in priced] or columns_all  # a store without any price is left out
     display = view.display
     rows = []
     latest = ""
@@ -669,28 +703,12 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
             if row is None or not row.usable:
                 continue
             latest = max(latest, row.checked)
-            value = (
-                row.price
-                if row.currency == display
-                else (view.rates.convert(row.price, row.currency, display) if view.rates else None)
-            )
+            value = entry.comparable(row, view.rates, display)
             if value is not None:
                 values[group] = value
         low = min(values.values()) if values else None
         high = max(values.values()) if values else None
-        best = entry.best_anywhere(view.rates, display)
-        if best is None:
-            cheapest = cell("No price yet", tone="off")
-        else:
-            best_row, best_value = best
-            approx = best_row.currency != display
-            cheapest = cell(
-                f"{'≈ ' if approx else ''}{_money(display, best_value)}",
-                chip=best_row.group or best_row.store,
-                sub=_money(best_row.currency, best_row.price) if approx else "",
-                fill="best",
-                strong=True,
-            )
+        cheapest = _cheapest_cell(view, entry)
         cells: dict[str, object] = {
             "item": cell(
                 item.name,
@@ -701,7 +719,9 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
         }
         for index, store in enumerate(groups):
             row = shown[store.group]
-            cells[f"s{index}"] = _matrix_cell(view, row, values.get(store.group), low, high)
+            cells[f"s{index}"] = _matrix_cell(
+                view, row, values.get(store.group), low, high, entry.problems.get(store.group, "")
+            )
         stores = sorted({r.group or r.store for r in entry.rows})
         rows.append(
             table_row(
@@ -746,7 +766,7 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
     note = f"Last updated: {_when(latest)}" if latest else ""
     note = _subs(
         note,
-        f"green = cheapest, red = dearest in each row (compared in {SYMBOL.get(display, display)}"
+        f"green = cheapest, red = dearest in each row (by unit price where every pack size is known; compared in {SYMBOL.get(display, display)}"
         + (" with the day's exchange rate)" if view.rates else "; no exchange rate yet)"),
     )
     cards: list[dict[str, object]] = [
