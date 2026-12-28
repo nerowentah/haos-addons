@@ -15,7 +15,7 @@ import flows
 import procmap
 import procnet
 import services
-from helpers import hex4, line, make_proc
+from helpers import FakeSupervisor, hex4, line, make_proc
 
 LISTEN_ALL = "00000000:1FFB"  # 0.0.0.0:8187
 NONE = "00000000:0000"
@@ -77,6 +77,11 @@ class OwnersAndServicesTest(unittest.TestCase):
         self.assertEqual([(x.port, x.exposure) for x in listeners], [(8187, "all"), (5000, "loopback")])
         self.assertEqual(listeners[0].service, "Example App")
         self.assertEqual(listeners[1].service, "Unknown")
+
+    def test_app_ports_cover_published_ports_and_a_host_network_panel(self) -> None:
+        self.assertEqual(
+            services.app_ports(FakeSupervisor()), {("tcp", 1883): "Example App", ("tcp", 5580): "Example App"}
+        )
 
     def test_connections_directions_and_destinations(self) -> None:
         proc = self._proc()

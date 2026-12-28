@@ -69,10 +69,17 @@ class FakeSupervisor(supervisor.Supervisor):
         timeout: float = supervisor.HTTP_TIMEOUT,  # noqa: ARG002
     ) -> object:
         path = url.removeprefix(supervisor.SUPERVISOR_API)
-        if (method, path) == ("GET", "/addons"):
+        if (method, path) == ("GET", "/supervisor/info"):
             return {"data": {"addons": [{"slug": "example_app", "name": "Example App", "state": "started"}]}}
         if path == "/addons/example_app/info":
-            return {"data": {"network": {"1883/tcp": 1883, "5683/udp": None}}}
+            return {
+                "data": {
+                    "network": {"1883/tcp": 1883, "5683/udp": None},
+                    "host_network": True,
+                    "ingress": True,
+                    "ingress_port": 5580,
+                }
+            }
         raise supervisor.SupervisorError(f"HTTP 404 from {method} {path}")
 
     def fetch_options(self) -> dict[str, object]:

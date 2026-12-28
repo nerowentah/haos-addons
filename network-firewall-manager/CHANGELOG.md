@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- **Fewer "Unknown" ports.** Ports other apps publish are named again (the app list was asked for in a way Home Assistant refuses), host-network apps' panels are named, and common system ports (rpcbind, DHCPv6, LLMNR, the HA Observer, go2rtc, HomeKit) have names.
+
 ## 0.1.3
 
 - Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.

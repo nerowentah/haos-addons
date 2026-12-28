@@ -15,17 +15,24 @@ WELL_KNOWN: dict[int, str] = {
     22: "SSH",
     53: "DNS",
     80: "HTTP",
+    111: "rpcbind (NFS)",
     123: "NTP",
     443: "HTTPS",
+    546: "DHCPv6 client",
     1883: "MQTT",
     5353: "mDNS",
     8123: "Home Assistant",
     8883: "MQTT (TLS)",
     22222: "HAOS debug SSH",
     1900: "UPnP / SSDP",
+    4357: "HA Observer",
+    5355: "LLMNR (name lookup)",
+    18554: "go2rtc (camera streams)",
+    18555: "go2rtc (WebRTC)",
     5683: "CoAP",
     6053: "ESPHome API",
     21063: "HomeKit",
+    21064: "HomeKit",
 }
 EXPOSURE_ORDER = {"all": 0, "lan": 1, "loopback": 2}
 EXPOSURE_LABEL = {"all": "All interfaces", "lan": "One interface", "loopback": "This host only"}
@@ -55,11 +62,15 @@ def exposure(ip: IP) -> str:
 
 
 def app_ports(supervisor: Supervisor) -> dict[tuple[str, int], str]:
-    """(proto, host port) -> the name of the running app that publishes it (empty when the Supervisor is away)."""
+    """(proto, host port) -> the name of the running app behind it (empty when the Supervisor is away).
+
+    The app list comes from ``/supervisor/info``: the default API role may call ``.../info`` but not ``/addons``.
+    A host-network app's panel listens on the host too, on its ingress port.
+    """
 
     mapping: dict[tuple[str, int], str] = {}
     try:
-        rows = supervisor.api_get("/addons").get("addons")
+        rows = supervisor.api_get("/supervisor/info").get("addons")
     except SupervisorError as err:
         _LOGGER.debug("App list not available: %s", err)
         return mapping
@@ -70,11 +81,15 @@ def app_ports(supervisor: Supervisor) -> dict[tuple[str, int], str]:
             info = supervisor.api_get(f"/addons/{entry['slug']}/info")
         except SupervisorError:
             continue
+        name = str(entry.get("name") or entry["slug"])
+        ingress = info.get("ingress_port")
+        if info.get("host_network") is True and info.get("ingress") is True and isinstance(ingress, int):
+            mapping[("tcp", ingress)] = name
         ports = info.get("network")
         for key, host in ports.items() if isinstance(ports, dict) else ():
             proto = str(key).partition("/")[2]
             if isinstance(host, int) and not isinstance(host, bool) and proto in ("tcp", "udp"):
-                mapping[(proto, host)] = str(entry.get("name") or entry["slug"])
+                mapping[(proto, host)] = name
     return mapping
 
 
