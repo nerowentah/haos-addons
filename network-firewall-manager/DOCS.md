@@ -55,7 +55,7 @@ Safety:
 
 ## What it needs
 
-The app runs on the host network and sees the host's processes (`host_network`, `host_pid`) so it can show the real sockets and who owns them. Changing the firewall needs the `NET_ADMIN` capability, which Home Assistant grants when the app is installed. Reading needs nothing else. If process names stay empty, the host did not allow reading other processes; the ports still show, with the service guessed from the port number.
+The app runs on the host network and sees the host's processes (`host_network`, `host_pid`) so it can show the real sockets and who owns them. Changing the firewall needs the `NET_ADMIN` capability, which Home Assistant grants when the app is installed. Reading needs nothing else. Process names usually stay empty, because reading other processes needs a permission the app does not ask for. The ports still show, named from the app that publishes them or from the port number; one on a random high port stays **Unknown**.
 
 Before you uninstall the app, press **Remove all** so no rule outlives it (rules also disappear on a host reboot).
 
