@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import logging
 import os
@@ -21,6 +20,7 @@ import database
 import disk
 import local
 import redact
+from apphost import OptionsHost, PhonesHost
 from config import Config, ConfigError, apply_log_level, load_config, load_options
 from store import Store
 from supervisor import (
@@ -28,7 +28,6 @@ from supervisor import (
     SupervisorError,
     effective_targets,
     load_supervisor_token,
-    merge_discovered,
     merge_s6_environment,
 )
 from webui import (
@@ -107,7 +106,7 @@ class Scan:
     app_names: dict[str, str] = field(default_factory=dict)
 
 
-class App:
+class App(PhonesHost, OptionsHost):
     """Scans the disk, runs the clean-ups the user asks for and serves the panel."""
 
     def __init__(  # noqa: PLR0913 - the tests inject the seams
@@ -131,6 +130,7 @@ class App:
         self.discovered: list[str] = []
         self.lock = threading.RLock()
         self.options_lock = threading.Lock()
+        self.phone_lock = self.lock
         self.pending: tuple[dict[str, object], Config] | None = None
         self.stopping = threading.Event()
         self.wake = threading.Event()
@@ -147,10 +147,6 @@ class App:
         self.next_phone_check = 0.0
 
     # -- options ------------------------------------------------------------------------
-    def view_config(self) -> Config:
-        pending = self.pending
-        return pending[1] if pending else self.config
-
     def apply_config(self, raw: dict[str, object], config: Config) -> None:
         old = self.config
         self.config = config
@@ -165,65 +161,7 @@ class App:
             _LOGGER.info("Automatic clean-up now also deletes old backups (keeping %d)", config.keep_backups)
         _LOGGER.info("Applied updated options")
 
-    def update_options(self, mutate: Callable[[dict[str, object]], None]) -> None:
-        """Change the saved options from the panel; applied on the next loop pass (any thread)."""
-
-        with self.options_lock:
-            try:
-                base = self.supervisor.fetch_options()
-            except SupervisorError as err:
-                raise PanelError("Home Assistant is not reachable; try again") from err
-            raw = copy.deepcopy(base)
-            mutate(raw)
-            try:
-                config = load_config(self.secrets.resolve_options(raw))
-            except (ConfigError, SecretError) as err:
-                raise PanelError(str(err)) from err
-            try:
-                self.supervisor.write_options(raw)
-            except SupervisorError as err:
-                raise PanelError("Home Assistant rejected the change; see the app log") from err
-            self.pending = (raw, config)
-        self.wake.set()
-
-    def check_options(self) -> None:
-        try:
-            raw = self.supervisor.fetch_options()
-        except SupervisorError:
-            return
-        if raw == self.raw_options:
-            return
-        try:
-            config = load_config(self.secrets.resolve_options(raw))
-        except (ConfigError, SecretError) as err:
-            _LOGGER.error("Ignoring updated options until they are fixed: %s", err)  # noqa: TRY400 - no traceback needed
-            self.raw_options = raw
-            return
-        self.apply_config(raw, config)
-
     # -- phones ---------------------------------------------------------------------------
-    @property
-    def phones(self) -> dict[str, object]:
-        return self.store.section("phones")
-
-    def refresh_phones(self) -> None:
-        found = self.supervisor.discover_mobile_targets()
-        if found is None:
-            return
-        with self.lock:
-            merged = merge_discovered(self.phones, found)
-            self.discovered = found
-            if merged != self.phones:
-                self.store.data["phones"] = merged
-                self.store.dirty = True
-
-    def set_phone(self, name: str, value: bool) -> None:
-        with self.lock:
-            if name not in self.discovered:
-                raise PanelError("That phone is no longer linked to Home Assistant; reload the page")
-            self.phones[name] = value
-            self.store.dirty = True
-
     def notify(self, title: str, message: str, suffix: str = "") -> None:
         if self.config.notify_on_low_space:
             targets = effective_targets(self.discovered, self.phones)

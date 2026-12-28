@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2
+
+- **Lighter panel.** While nothing changes, an open panel gets a very short answer on each 5-second refresh, not the whole page again. The panel also starts without a host name lookup, and it clears a "Cannot reach the app" message as soon as the app answers.
+- The code for live options and phone switches is now shared by the apps. It works as before.
+
 ## 0.9.1
 
 - **Venus Beauty barcodes are read.** Its pages name a placeholder picture first, which hid the product's.

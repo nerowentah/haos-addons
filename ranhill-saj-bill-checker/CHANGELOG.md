@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.20
+
+- **Lighter panel.** While nothing changes, an open panel gets a very short answer on each 5-second refresh, not the whole page again. The panel also starts without a host name lookup, and it clears a "Cannot reach the app" message as soon as the app answers.
+- The code for live options and phone switches is now shared by the apps. It works as before.
+
 ## 0.2.19
 
 - Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.

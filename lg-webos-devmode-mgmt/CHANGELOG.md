@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.5
+
+- **Lighter panel.** While nothing changes, an open panel gets a very short answer on each 5-second refresh, not the whole page again. The panel also starts without a host name lookup, and it clears a "Cannot reach the app" message as soon as the app answers.
+
 ## 1.14.4
 
 - Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.

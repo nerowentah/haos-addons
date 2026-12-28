@@ -26,6 +26,7 @@ const THEME_VARS = {
 };
 
 let lastJson = "";
+let stateTag = ""; // names the state on screen: the app then only answers "unchanged" while it stays the same
 let pending = 0;
 let toastTimer = 0;
 
@@ -963,14 +964,18 @@ function render(state) {
 async function refresh(force) {
   if (pending > 0 && !force) return;
   try {
-    const response = await fetch("api/state", { credentials: "same-origin", cache: "no-store" });
+    const query = stateTag ? `?known=${encodeURIComponent(stateTag)}` : "";
+    const response = await fetch(`api/state${query}`, { credentials: "same-origin", cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const text = await response.text();
-    if (text !== lastJson && pending === 0) {
-      lastJson = text;
-      render(JSON.parse(text));
-    }
+    if (text === lastJson || pending > 0) return;
+    const state = JSON.parse(text);
+    if (state.unchanged === true) return;
+    render(state);
+    lastJson = text;
+    stateTag = response.headers.get("X-Panel-State") || "";
   } catch (err) {
+    lastJson = stateTag = ""; // draw the page again after the message below
     document.getElementById("subtitle").textContent = `Cannot reach the app (${err.message}); retrying…`;
   }
 }

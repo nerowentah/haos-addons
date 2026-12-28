@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import contextlib
-import copy
 import datetime as dt
 import json
 import logging
@@ -30,6 +29,7 @@ import origin_ca as origin_mod
 import proxy as proxy_mod
 import reach
 import redact
+from apphost import OptionsHost, PhonesHost
 from config import Config, ConfigError, apply_log_level, load_config, load_options
 from cryptography import x509
 from cryptography.x509.oid import NameOID
@@ -39,7 +39,6 @@ from supervisor import (
     SupervisorError,
     effective_targets,
     load_supervisor_token,
-    merge_discovered,
     merge_s6_environment,
 )
 from webui import (
@@ -238,7 +237,7 @@ def sibling_slug(own_slug: str, name: str) -> str:
     return f"{prefix}_{name}" if sep and prefix else name
 
 
-class App:
+class App(PhonesHost, OptionsHost):
     """Holds the certificates, publishes them, runs the proxy and serves the panel."""
 
     def __init__(  # noqa: PLR0913 - the tests inject the seams
@@ -277,6 +276,7 @@ class App:
         self.token_name = TOKEN_NAME_DEFAULT  # what the next "Create API token" link will call the token
         self.lock = threading.RLock()
         self.options_lock = threading.Lock()
+        self.phone_lock = self.lock
         self.pending: tuple[dict[str, object], Config] | None = None
         self.stopping = threading.Event()
         self.wake = threading.Event()
@@ -303,10 +303,6 @@ class App:
     def cas(self) -> dict[str, dict[str, object]]:
         return _rows(self.store.section("cas"))
 
-    @property
-    def phones(self) -> dict[str, object]:
-        return self.store.section("phones")
-
     def _state(self, name: str) -> dict[str, object]:
         return self.store.section(name)
 
@@ -329,10 +325,6 @@ class App:
             return next(iter(self.certs), None)
 
     # -- options ------------------------------------------------------------------------
-    def view_config(self) -> Config:
-        pending = self.pending
-        return pending[1] if pending else self.config
-
     def apply_config(self, raw: dict[str, object], config: Config) -> None:
         old = self.config
         self.config = config
@@ -349,61 +341,7 @@ class App:
             self.next_expiry_check = 0.0
         _LOGGER.info("Applied updated options")
 
-    def update_options(self, mutate: Callable[[dict[str, object]], None]) -> None:
-        """Change the saved options from the panel; applied on the next loop pass (any thread)."""
-
-        with self.options_lock:
-            try:
-                base = self.supervisor.fetch_options()
-            except SupervisorError as err:
-                raise PanelError("Home Assistant is not reachable; try again") from err
-            raw = copy.deepcopy(base)
-            mutate(raw)
-            try:
-                config = load_config(self.secrets.resolve_options(raw))
-            except (ConfigError, SecretError) as err:
-                raise PanelError(str(err)) from err
-            try:
-                self.supervisor.write_options(raw)
-            except SupervisorError as err:
-                raise PanelError("Home Assistant rejected the change; see the app log") from err
-            self.pending = (raw, config)
-        self.wake.set()
-
-    def check_options(self) -> None:
-        try:
-            raw = self.supervisor.fetch_options()
-        except SupervisorError:
-            return
-        if raw == self.raw_options:
-            return
-        try:
-            config = load_config(self.secrets.resolve_options(raw))
-        except (ConfigError, SecretError) as err:
-            _LOGGER.error("Ignoring updated options until they are fixed: %s", err)  # noqa: TRY400 - no traceback needed
-            self.raw_options = raw
-            return
-        self.apply_config(raw, config)
-
     # -- phones ---------------------------------------------------------------------------
-    def refresh_phones(self) -> None:
-        found = self.supervisor.discover_mobile_targets()
-        if found is None:
-            return
-        with self.lock:
-            merged = merge_discovered(self.phones, found)
-            self.discovered = found
-            if merged != self.phones:
-                self.store.data["phones"] = merged
-                self.store.dirty = True
-
-    def set_phone(self, name: str, value: bool) -> None:
-        with self.lock:
-            if name not in self.discovered:
-                raise PanelError("That phone is no longer linked to Home Assistant; reload the page")
-            self.phones[name] = value
-            self.store.dirty = True
-
     def notify(self, title: str, message: str, suffix: str = "") -> None:
         if self.config.notify_on_failure:
             targets = effective_targets(self.discovered, self.phones)

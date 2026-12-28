@@ -6,7 +6,8 @@ The page in ``web/`` is generic: it renders whatever view model ``get_state``
 returns (sections -> cards -> stats / toggles / links / notice / actions) and
 posts changes back:
 
-* ``GET  api/state``              -> ``get_state()``
+* ``GET  api/state``              -> ``get_state()``, tagged in the ``X-Panel-State`` header; with
+  ``?known=<tag>`` of the state the page already shows, just ``{"unchanged": true}``
 * ``POST api/toggle``  {id, value} -> ``on_toggle(id, value)``
 * ``POST api/action``  {id, args}  -> ``on_action(id, args)``
 * ``GET  api/options?source=&q=``  -> ``on_options(source, q)`` (typeahead for ``search`` form fields;
@@ -38,6 +39,7 @@ Defence in depth on top of that:
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import logging
 import math
@@ -47,6 +49,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from typing import Protocol
 from urllib.parse import parse_qs, urlsplit
 
@@ -77,6 +80,7 @@ STATIC_TYPES = {
 # The page's own fetch() adds this header. A form on another site cannot, and a
 # script on another site would need a CORS preflight, which is never answered.
 REQUEST_HEADER = "X-Panel-Request"
+STATE_HEADER = "X-Panel-State"  # names the state sent, so the next poll can ask for changes only
 SAME_ORIGIN_SITES = frozenset({"same-origin", "none"})  # Sec-Fetch-Site values of the panel itself
 CONTENT_SECURITY_POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -520,6 +524,12 @@ class PanelServer:
 class _Server(ThreadingHTTPServer):
     """Drops a connection from anything but the ingress proxy before a thread is started for it."""
 
+    def server_bind(self) -> None:
+        """Bind without HTTPServer's lookup of this host's name: nothing uses it, and it can take seconds."""
+
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = str(self.server_address[0]), int(self.server_address[1])
+
     def verify_request(self, request: object, client_address: object) -> bool:  # noqa: ARG002 - socketserver's signature
         return isinstance(client_address, tuple) and client_address[0] in ALLOWED_CLIENTS
 
@@ -539,12 +549,14 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.FORBIDDEN, {"error": "Open this page from the Home Assistant sidebar"})
         return False
 
-    def _send(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
+    def _send(self, status: HTTPStatus, body: bytes, content_type: str, *, state_tag: str = "") -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         for name, value in SECURITY_HEADERS:
             self.send_header(name, value)
+        if state_tag:
+            self.send_header(STATE_HEADER, state_tag)
         self.end_headers()
         self.wfile.write(body)
 
@@ -556,11 +568,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path.endswith("/api/state") or path == "api/state":
-            try:
-                self._send_json(HTTPStatus.OK, self.server_panel.get_state())
-            except Exception:
-                _LOGGER.exception("Panel state failed")
-                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Could not build the panel state"})
+            self._send_state()
             return
         if path.endswith("/api/options") or path == "api/options":
             self._send_options()
@@ -574,6 +582,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
         self._send(HTTPStatus.OK, target.read_bytes(), content_type)
+
+    def _send_state(self) -> None:
+        """Answer a poll: the whole state, or a short note when the page already shows it."""
+
+        try:
+            body = json.dumps(self.server_panel.get_state()).encode("utf-8")
+        except Exception:
+            _LOGGER.exception("Panel state failed")
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Could not build the panel state"})
+            return
+        tag = hashlib.sha256(body).hexdigest()
+        if f"known={tag}" in urlsplit(self.path).query.split("&"):
+            body = b'{"unchanged": true}'
+        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", state_tag=tag)
 
     def _send_options(self) -> None:
         """Answer a typeahead: ``{"options": [{value, label}, ...]}`` (at most MAX_OPTIONS)."""
