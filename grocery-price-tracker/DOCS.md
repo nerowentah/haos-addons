@@ -82,7 +82,7 @@ Village Grocer and Jaya Grocer run one storefront per outlet, and each outlet ha
 
 **Retries:** when a store says to slow down (HTTP 429 or 503), the app waits the time the store names and reads the page again in the same run, if the wait is short (up to 3 minutes for most stores, 5 for Lotus's and custom shops). A longer wait is only scheduled. With no time named, the store's default applies (60 to 300 s). A network or server error is retried once after a minute. A wall, a missing page or a changed page is never retried in the same run. A page that fails is read again a day later (after a 429, first when the store asked), and one that keeps failing only once per parse interval.
 
-**Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt. The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this (DataDome). Use **Enter price** on its product URL to compare it anyway: the price counts until it is older than twice the parse interval, and the row shows ✎.
+**Blocked:** some sites answer automated clients with bot protection (DataDome, Imperva or a Cloudflare challenge), or disallow them in robots.txt (a `robots.txt` that is missing or refused has no rules). The app reports this in the vendor's status and on the product URL, and **does not try to get past it**. AEON currently does this (DataDome). Use **Enter price** on its product URL to compare it anyway: the price counts until it is older than twice the parse interval, and the row shows ✎.
 
 ## Good to know
 

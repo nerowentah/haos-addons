@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.4
+
+- **A refused `robots.txt` no longer blocks the whole shop.** When a shop answers 401 or 403 for the file
+  itself, the app treats it as having no rules, as the robots standard (RFC 9309) does. Rules in a file it can
+  read are still followed, still at one request a minute. FairPrice pages are read again.
+
 ## 0.9.3
 
 - Adding store pages no longer fails with "already running" while another add is waiting. Before, **Add** on

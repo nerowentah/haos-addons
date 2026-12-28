@@ -40,10 +40,10 @@ class RobotsTest(unittest.TestCase):
         client.request("https://shop.example/p/2")
         self.assertEqual(transport.urls().count("https://shop.example/robots.txt"), 1)
 
-    def test_a_forbidden_robots_file_disallows_all(self) -> None:
+    def test_a_refused_robots_file_has_no_rules(self) -> None:
         transport = FakeTransport()
         transport.add("https://shop.example/robots.txt", "", status=403)
-        self.assertFalse(polite(transport).allowed("https://shop.example/p/1"))
+        self.assertTrue(polite(transport).allowed("https://shop.example/p/1"))
 
     def test_an_html_robots_page_has_no_rules(self) -> None:
         transport = FakeTransport()
