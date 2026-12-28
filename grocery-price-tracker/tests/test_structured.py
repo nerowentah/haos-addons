@@ -135,5 +135,40 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(units.parse_unit_price_text("0.3/100ml"), (3.0, "L"))
 
 
+class BarcodeTest(unittest.TestCase):
+    def test_only_a_valid_check_digit_is_a_barcode(self) -> None:
+        self.assertEqual(structured.gtin("9556031159541"), "9556031159541")
+        self.assertEqual(structured.gtin("036000291452"), "0036000291452")  # UPC-A compares as EAN-13
+        self.assertEqual(structured.gtin("00036000291452"), "0036000291452")
+        self.assertEqual(structured.gtin("96385074"), "96385074")
+        for bad in ("9556031159542", "1105878", "013778-U", "0000000000000", None, True):
+            self.assertEqual(structured.gtin(bad), "", bad)
+
+    def test_a_json_ld_part_number_that_is_a_barcode(self) -> None:
+        page = (
+            '<script type="application/ld+json">{"@type":"Product","name":"Paste","mpn":"9556031159541",'
+            '"offers":{"price":6.1}}</script>'
+        )
+        self.assertEqual(structured.parse_product_page(page, "https://shop.example/p").barcode, "9556031159541")
+
+    def test_page_data_lists_barcodes(self) -> None:
+        found = structured.product_from_dict(
+            {"name": "Paste", "price": 6.1, "barcodes": ["9556031159534"]}, "next-data"
+        )
+        assert found is not None
+        self.assertEqual(found.barcode, "9556031159534")
+
+    def test_a_magento_picture_named_after_the_barcode(self) -> None:
+        page = (
+            '<meta property="product:price:amount" content="3.65"><meta property="og:image" '
+            'content="https://shop.example/media/catalog/product/cache/ab12/9/5/9556031159541-1.jpg">'
+        )
+        self.assertEqual(structured.parse_product_page(page, "https://shop.example/p").barcode, "9556031159541")
+
+    def test_a_shopify_variant_barcode(self) -> None:
+        data = {"title": "Milk", "variants": [{"price": 749, "barcode": "9556031159541"}]}
+        self.assertEqual(structured.parse_shopify_product(data).barcode, "9556031159541")
+
+
 if __name__ == "__main__":
     unittest.main()

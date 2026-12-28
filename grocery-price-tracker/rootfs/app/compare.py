@@ -42,6 +42,7 @@ class PriceRow:
     offer_id: int | None = None
     group: str = ""  # the matrix column: the vendor's chain
     size: str = ""  # the pack size as a label ("350 g"), "" when unknown
+    barcode: str = ""
 
     @property
     def rank_key(self) -> tuple[float, float]:
@@ -54,6 +55,7 @@ class ItemPrices:
     need: float
     rows: list[PriceRow] = field(default_factory=list)
     problems: dict[str, str] = field(default_factory=dict)  # matrix column -> why a page there has no price
+    barcodes: tuple[str, ...] = ()  # every barcode of the item's product pages; two or more: they differ
 
     @property
     def by_unit(self) -> bool:
@@ -193,6 +195,7 @@ def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -
         offer_id=offer.id,
         group=VENDOR_CHAIN.get(vendor.key, vendor.name),
         size=_size_label(offer),
+        barcode=offer.barcode,
     )
 
 
@@ -222,6 +225,7 @@ def build(  # noqa: PLR0913 - everything the view combines
             elif offer.status not in {"ok", "unchecked"}:
                 entry.problems[VENDOR_CHAIN.get(vendor.key, vendor.name)] = offer.status
         entry.rows.sort(key=lambda r: (not r.usable, r.currency, r.rank_key))
+        entry.barcodes = tuple(sorted({o.barcode for o in offers if o.item_id == item.id and o.barcode}))
         out.append(entry)
     return out
 

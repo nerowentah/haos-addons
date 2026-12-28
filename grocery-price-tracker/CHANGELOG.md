@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0
+
+- **Barcodes (UPC / EAN) per product URL.** Read from FairPrice, Venus Beauty and custom shops that publish them; scan or type the others with **Edit**. The **Prices** view shows them, the search boxes find them, and an item whose stores have different barcodes is marked **barcodes differ**.
+- **A delisted Shopify product now says Gone.** Before, Jaya Grocer and Village Grocer pages that no longer exist could stay at "Slowed down".
+
 ## 0.8.0
 
 - **A page that keeps failing is read less often.** A store's short wait is used once, then the page is read again a day later, then once per parse interval. Before, a page answering 429 was read again every few minutes, for weeks.

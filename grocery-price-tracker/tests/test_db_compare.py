@@ -159,6 +159,22 @@ class MigrationTest(unittest.TestCase):
             finally:
                 upgraded.close()
 
+    def test_a_version_6_database_gets_the_barcode_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prices.db"
+            first = db_mod.Database(path)
+            first._conn.executescript(
+                "BEGIN; ALTER TABLE offers DROP COLUMN barcode; ALTER TABLE offers DROP COLUMN barcode_manual;"
+                " PRAGMA user_version = 6; COMMIT;"
+            )
+            first.close()
+            upgraded = db_mod.Database(path)
+            try:
+                columns = {row[1] for row in upgraded._conn.execute("PRAGMA table_info(offers)")}
+                self.assertLessEqual({"barcode", "barcode_manual"}, columns)
+            finally:
+                upgraded.close()
+
 
 class CompareTest(unittest.TestCase):
     def setUp(self) -> None:
