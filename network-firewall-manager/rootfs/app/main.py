@@ -43,7 +43,7 @@ VERSION = os.environ.get("NETWORK_FIREWALL_MANAGER_VERSION", "dev")
 LOOP_SECONDS = 1
 OPTIONS_CHECK_SECONDS = 30
 APPS_CHECK_SECONDS = 300
-STORE_SAVE_SECONDS = 60
+SEEN_SAVE_SECONDS = 900  # destinations change on every read; each save rewrites and syncs the whole file
 WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_LISTED = 5  # destinations named in one notification
 NOTIFICATION_ID = "network_firewall_manager"
@@ -101,6 +101,8 @@ class App:
         self.next_apps = 0.0
         self.next_options_check = time.monotonic() + OPTIONS_CHECK_SECONDS
         self.first_pass = True
+        self.seen_changed = False  # destinations not on disk yet
+        self.next_seen_save = time.monotonic() + SEEN_SAVE_SECONDS
 
     # -- stored rules -----------------------------------------------------------------------
     def _stored_rules(self) -> list[firewall.Rule]:
@@ -195,7 +197,7 @@ class App:
         moment = self.clock()
         with self.lock:
             new = flows.record_seen(self.store.section("seen"), dests, moment)
-            self.store.dirty = True
+            self.seen_changed = self.seen_changed or bool(dests)
             snap = Snapshot(moment, tuple(listeners), tuple(conns), tuple(dests), bool(owners), names)
             self.snapshot = snap
         if new and not self.first_pass and self.config.notify_on_new_destination:
@@ -297,22 +299,30 @@ class App:
             except firewall.FirewallError as err:
                 _LOGGER.error("Rollback failed: %s", err)  # noqa: TRY400 - the message says it all
 
+    def save_state(self, *, final: bool = False) -> None:
+        """Save changed rules at once, and the destinations at most every SEEN_SAVE_SECONDS (or when stopping)."""
+
+        with self.lock:
+            now = time.monotonic()
+            if self.seen_changed and (final or now >= self.next_seen_save):
+                self.store.dirty = True
+            if self.store.dirty:
+                self.store.save()  # writes the destinations too; stays dirty when the write fails
+                self.seen_changed = False
+                self.next_seen_save = now + SEEN_SAVE_SECONDS
+
     def run(self) -> None:
         if self.config.enforce_rules:
             self.sync_enforcement()
-        last_save = time.monotonic()
         try:
             while not self.stopping.is_set():
                 self.wake.clear()
                 self._tick()
-                if time.monotonic() - last_save >= STORE_SAVE_SECONDS or self.store.dirty:
-                    with self.lock:
-                        self.store.save()
-                    last_save = time.monotonic()
+                self.save_state()
                 self.wake.wait(LOOP_SECONDS)
         finally:
             self.resolver.close()
-            self.store.save()
+            self.save_state(final=True)
             _LOGGER.info("Stopped")
 
 

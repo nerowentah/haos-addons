@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- **Far fewer disk writes.** The list of destinations is saved every 15 minutes and when the app stops, not on every read of the host. The app could write about 600 MB a day before. Rules are still saved as soon as you confirm or remove them. After a power cut, up to 15 minutes of that list can be missing.
+
 ## 0.1.4
 
 - **Fewer "Unknown" ports.** Ports other apps publish are named again (the app list was asked for in a way Home Assistant refuses), host-network apps' panels are named, and common system ports (rpcbind, DHCPv6, LLMNR, the HA Observer, go2rtc, HomeKit) have names.

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
 
@@ -124,6 +125,50 @@ class AppTest(unittest.TestCase):
         app.refresh()
         self.assertEqual(len(self.sup.sent), 1)
         self.assertIn("9.9.9.9", self.sup.sent[0][1])
+
+    def _saved(self) -> dict[str, object]:
+        """What is on disk now ({} before the first save)."""
+
+        saved = store.Store(self.store.path)
+        saved.load()
+        return saved.data
+
+    def test_reading_the_host_does_not_write_until_the_save_is_due(self) -> None:
+        self.app.refresh()
+        self.app.save_state()
+        self.app.proc = make_proc(
+            self.dir / "proc2",
+            [line(hex4(192, 0, 2, 10, 40002), hex4(9, 9, 9, 9, 443), "01", 1006)],
+        )
+        self.app.refresh()  # a new destination waits as well
+        self.app.save_state()
+        self.assertFalse(self.store.path.exists())
+
+        self.app.next_seen_save = 0.0
+        self.app.save_state()
+        self.assertEqual(len(self._saved()["seen"]), 2)  # type: ignore[arg-type]
+
+        with mock.patch.object(self.store, "save") as save:  # the timer starts again
+            self.app.refresh()
+            self.app.save_state()
+        save.assert_not_called()
+
+    def test_stopping_saves_the_destinations(self) -> None:
+        self.app.refresh()
+        self.app.stopping.set()
+        self.app.run()
+        self.assertEqual(len(self._saved()["seen"]), 1)  # type: ignore[arg-type]
+
+    def test_a_confirmed_rule_is_saved_at_once_with_the_destinations(self) -> None:
+        app = self._enforcing()
+        app.refresh()
+        app.panel_action("block.port", webui.PanelArgs({"proto": "tcp", "port": 8187}))
+        app.panel_action("rules.confirm", webui.PanelArgs({}))
+        app.save_state()
+        saved = self._saved()
+        self.assertEqual(len(saved["rules"]), 1)  # type: ignore[arg-type]
+        self.assertEqual(len(saved["seen"]), 1)  # type: ignore[arg-type]
+        self.assertFalse(app.seen_changed)
 
     def test_options_are_validated(self) -> None:
         for bad in (
