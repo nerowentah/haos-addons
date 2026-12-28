@@ -70,6 +70,8 @@ class AppTest(unittest.TestCase):
         self.app.refresh()
         state = self.app.panel_state()
         self.assertEqual([p["id"] for p in state["pages"]], ["overview", "ports", "traffic", "rules"])  # type: ignore[attr-defined]
+        self.app.clock = lambda: NOW + dt.timedelta(seconds=20)
+        self.assertEqual(self.app.panel_state(), state)  # nothing counts seconds: an unchanged panel is not sent again
         text = repr(state)
         self.assertIn("8.8.8.8", text)
         self.assertIn("8187", text)

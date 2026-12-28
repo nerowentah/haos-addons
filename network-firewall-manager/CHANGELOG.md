@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+- **Lighter panel.** While nothing changes, an open panel gets a very short answer on each 5-second refresh, not the whole page again. The panel also starts without a host name lookup, and it clears a "Cannot reach the app" message as soon as the app answers.
+- The overview shows the time of the last read, not the seconds since then.
+- The code for live options is now shared by the apps. It works as before.
+
 ## 0.1.5
 
 - **Far fewer disk writes.** The list of destinations is saved every 15 minutes and when the app stops, not on every read of the host. The app could write about 600 MB a day before. Rules are still saved as soon as you confirm or remove them. After a power cut, up to 15 minutes of that list can be missing.

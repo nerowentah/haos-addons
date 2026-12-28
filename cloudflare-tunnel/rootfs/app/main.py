@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import logging
@@ -25,6 +24,7 @@ import ha_proxy
 import origin_tls as otls
 import reach
 import redact
+from apphost import OptionsHost, PhonesHost
 from config import (
     MODE_LOGIN,
     Config,
@@ -42,7 +42,6 @@ from supervisor import (
     SupervisorError,
     effective_targets,
     load_supervisor_token,
-    merge_discovered,
     merge_s6_environment,
 )
 from webui import (
@@ -184,7 +183,7 @@ def _origin_from(value: object) -> otls.Origin | None:
     )
 
 
-class App:
+class App(PhonesHost, OptionsHost):
     """Runs the cloudflared connector, serves the panel and notifies when the tunnel fails."""
 
     def __init__(  # noqa: PLR0913 - the tests inject the seams
@@ -218,6 +217,7 @@ class App:
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.options_lock = threading.Lock()
+        self.phone_lock = self.options_lock
         self.pending: tuple[dict[str, object], Config] | None = None
         self.restart_requested = False
         # Login mode: the panel queues steps; the loop thread runs them (cloudflared calls block).
@@ -279,12 +279,6 @@ class App:
         self.store.dirty = True
 
     # -- Options (panel + Configuration tab, applied without a restart) -------------
-    def view_config(self) -> Config:
-        """Config the panel should show (a saved-but-not-yet-applied change wins)."""
-
-        pending = self.pending
-        return pending[1] if pending else self.config
-
     def apply_config(self, raw: dict[str, object], config: Config) -> None:
         """Switch to new options in place (main thread); restarts the connector when they matter."""
 
@@ -321,84 +315,16 @@ class App:
             self._begin_verify("the new options", rollback=False)
         _LOGGER.info("Applied updated options")
 
-    def update_options(self, mutate: Callable[[dict[str, object]], None]) -> None:
-        """Change the saved options from the panel; applied on the next loop pass (any thread)."""
+    def prepare_options(self, raw: dict[str, object]) -> None:
+        """Keep the token this run is using when the Supervisor answers without it."""
 
-        with self.options_lock:
-            try:
-                base = self.supervisor.fetch_options()
-            except SupervisorError as err:
-                # Never fall back to the start-up copy: it holds resolved !secret values.
-                raise PanelError("Home Assistant is not reachable; try again") from err
-            raw = copy.deepcopy(base)
-            running = self.raw_options.get("tunnel_token")
-            if running and not raw.get("tunnel_token"):
-                # The Supervisor answered without the token this run is using: never write that back,
-                # or an unrelated edit (a country list) would blank the token.
-                _LOGGER.warning("The Supervisor returned no tunnel_token; keeping the one in use")
-                raw["tunnel_token"] = running
-            mutate(raw)
-            try:
-                config = load_config(self.secrets.resolve_options(raw))
-            except (ConfigError, SecretError) as err:
-                raise PanelError(str(err)) from err
-            try:
-                self.supervisor.write_options(raw)
-            except SupervisorError as err:
-                raise PanelError("Home Assistant rejected the change; see the app log") from err
-            self.pending = (raw, config)
-        self.wake.set()
-
-    def check_options(self) -> None:
-        """Pick up edits made in the Configuration tab."""
-
-        try:
-            raw = self.supervisor.fetch_options()
-        except SupervisorError:
-            return
-        if raw == self.raw_options:
-            return
-        try:
-            config = load_config(self.secrets.resolve_options(raw))
-        except (ConfigError, SecretError) as err:
-            _LOGGER.error("Ignoring updated options until they are fixed: %s", err)  # noqa: TRY400 - no traceback needed
-            self.raw_options = raw
-            return
-        self.apply_config(raw, config)
+        running = self.raw_options.get("tunnel_token")
+        if running and not raw.get("tunnel_token"):
+            # Never write that back, or an unrelated edit (a country list) would blank the token.
+            _LOGGER.warning("The Supervisor returned no tunnel_token; keeping the one in use")
+            raw["tunnel_token"] = running
 
     # -- Phones (notification targets for this app) ---------------------------------
-    @property
-    def phones(self) -> dict[str, object]:
-        """Per-phone switches kept in /data (phone name -> notify)."""
-
-        return self.store.section("phones")
-
-    def refresh_phones(self) -> None:
-        """Re-list the phones linked to Home Assistant (new phones are notified by default)."""
-
-        found = self.supervisor.discover_mobile_targets()
-        if found is None:
-            return
-        with self.options_lock:
-            merged = merge_discovered(self.phones, found)
-            changed = merged != self.phones or found != self.discovered
-            self.discovered = found
-            if merged != self.phones:
-                self.store.data["phones"] = merged
-                self.store.dirty = True
-        if changed:
-            targets = effective_targets(self.discovered, self.phones)
-            _LOGGER.info("Notifications go to %d phone(s): %s", len(targets), ", ".join(targets) or "-")
-
-    def set_phone(self, name: str, value: bool) -> None:
-        """Panel switch for one phone (kept in /data, applies immediately)."""
-
-        with self.options_lock:
-            if name not in self.discovered:
-                raise PanelError("That phone is no longer linked to Home Assistant; reload the page")
-            self.phones[name] = value
-            self.store.dirty = True
-
     def notify(self, title: str, message: str, suffix: str = "") -> None:
         """Notify the switched-on phones (or a persistent notification) when enabled."""
 

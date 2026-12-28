@@ -42,6 +42,7 @@ SHARED: dict[str, tuple[str, ...] | str] = {
     "safehttp.py": ("cloudflare-tunnel", "grocery-price-tracker", "ssl-cert-manager", "tnb-usage-checker"),
     "store.py": WITH_SUPERVISOR,
     "supervisor.py": WITH_SUPERVISOR,
+    "apphost.py": WITH_SUPERVISOR,
     "maintenance.py": ("lg-webos-devmode-mgmt", "tnb-usage-checker"),
     "unpaid.py": ("ranhill-saj-bill-checker", "tnb-usage-checker"),
     "reach.py": ("cloudflare-tunnel", "ssl-cert-manager"),

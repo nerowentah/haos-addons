@@ -15,6 +15,7 @@ paths-ignore:
   - "**/rootfs/app/safehttp.py"
   - "**/rootfs/app/store.py"
   - "**/rootfs/app/supervisor.py"
+  - "**/rootfs/app/apphost.py"
   - "**/rootfs/app/maintenance.py"
   - "**/rootfs/app/unpaid.py"
   - "**/rootfs/app/reach.py"

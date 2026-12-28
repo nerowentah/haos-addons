@@ -51,13 +51,12 @@ def _overview(app: App, snap: Snapshot | None, config: Config) -> list[dict[str,
         status = notice("Rule enforcement is ON: block rules are applied to the host firewall.", "warn")
     else:
         status = notice("Look-only mode: the app reads ports and connections and never changes the firewall.", "ok")
-    ago = max(int((app.clock() - snap.at).total_seconds()), 0) if snap else 0
     cards: list[dict[str, object]] = [
         {
             "id": "summary",
             "title": "Network overview",
             "icon": "mdi:lan",
-            "subtitle": f"Updated {ago} s ago" if snap else "Reading the host...",
+            "subtitle": f"Last read at {snap.at.astimezone():%H:%M}" if snap else "Reading the host...",
             "stats": [
                 stat("Listening ports", len(listeners)),
                 stat("Reachable from the network", len(exposed)),

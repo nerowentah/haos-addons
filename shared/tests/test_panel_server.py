@@ -9,6 +9,7 @@ import sys
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
@@ -24,9 +25,10 @@ class _App:
     def __init__(self) -> None:
         self.toggles: list[tuple[str, bool]] = []
         self.actions: list[tuple[str, webui.PanelArgs]] = []
+        self.title = "Test"
 
     def panel_state(self) -> dict[str, object]:
-        return {"title": "Test", "subtitle": "", "sections": []}
+        return {"title": self.title, "subtitle": "", "sections": []}
 
     def panel_toggle(self, toggle_id: str, value: bool) -> None:
         self.toggles.append((toggle_id, value))
@@ -186,6 +188,38 @@ class PanelServerTest(unittest.TestCase):
                 self.assertEqual(headers["referrer-policy"], "no-referrer")
                 self.assertEqual(headers["cache-control"], "no-store")
 
+    def test_a_poll_that_names_the_current_state_gets_a_short_answer(self) -> None:
+        _status, headers, full = self.request("GET", "/api/state")
+        tag = headers["x-panel-state"]
+        status, headers, body = self.request("GET", f"/api/state?known={tag}")
+        self.assertEqual((status, json.loads(body)), (200, {"unchanged": True}))
+        self.assertEqual(headers["x-panel-state"], tag)
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertLess(len(body), len(full))
+
+    def test_any_other_tag_gets_the_whole_state(self) -> None:
+        _status, headers, full = self.request("GET", "/api/state")
+        tag = headers["x-panel-state"]
+        for query in ("known=", "known=0", f"known={tag}0", f"other={tag}", "known=%zz&&=", "a=1&" * 50):
+            with self.subTest(query=query):
+                status, _headers, body = self.request("GET", f"/api/state?{query}")
+                self.assertEqual((status, body), (200, full))
+
+    def test_starting_does_not_look_up_the_host_name(self) -> None:
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("looked up the host name")):
+            server = webui.PanelServer(
+                APP / "web", self.app.panel_state, self.app.panel_toggle, lambda _i, _a: None, port=0
+            )
+            server.start()
+            server.stop()
+
+    def test_a_changed_state_is_sent_again(self) -> None:
+        tag = self.request("GET", "/api/state")[1]["x-panel-state"]
+        self.app.title = "Changed"
+        _status, headers, body = self.request("GET", f"/api/state?known={tag}")
+        self.assertEqual(json.loads(body)["title"], "Changed")
+        self.assertNotEqual(headers["x-panel-state"], tag)
+
     def test_static_files_have_fixed_content_types(self) -> None:
         expected = {
             "/": "text/html; charset=utf-8",
@@ -217,6 +251,7 @@ class PanelPageTest(unittest.TestCase):
     def test_the_page_sends_the_header_the_server_requires(self) -> None:
         script = (APP / "web" / "panel.js").read_text(encoding="utf-8")
         self.assertIn(f'"{webui.REQUEST_HEADER}": "1"', script)
+        self.assertIn(f'headers.get("{webui.STATE_HEADER}")', script)
 
     def test_no_inline_script_or_style(self) -> None:
         page = (APP / "web" / "index.html").read_text(encoding="utf-8")

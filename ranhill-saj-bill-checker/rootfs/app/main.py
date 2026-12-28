@@ -21,6 +21,7 @@ import mqtt_pub
 import panel
 import redact
 import unpaid
+from apphost import OptionsHost, PhonesHost
 from config import (
     Account,
     Config,
@@ -39,7 +40,6 @@ from supervisor import (
     SupervisorError,
     effective_targets,
     load_supervisor_token,
-    merge_discovered,
     merge_s6_environment,
     notification_id,
 )
@@ -163,7 +163,7 @@ class AccountRuntime:
         return CHECK_INTERVAL_SECONDS - elapsed if 0 <= elapsed < CHECK_INTERVAL_SECONDS else None
 
 
-class App:
+class App(PhonesHost, OptionsHost):
     """Scheduler that checks each account and publishes entities (MQTT or the states API)."""
 
     def __init__(
@@ -193,6 +193,7 @@ class App:
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.options_lock = threading.Lock()
+        self.phone_lock = self.options_lock
         self.pending: tuple[dict[str, object], Config] | None = None
         self.discovered: list[str] = []
         self.next_options_check = time.monotonic() + OPTIONS_CHECK_SECONDS
@@ -239,12 +240,6 @@ class App:
         self.store.dirty = True
 
     # -- Options (panel toggles + Configuration tab, applied without a restart) --
-    def view_config(self) -> Config:
-        """Config the panel should show (a saved-but-not-yet-applied change wins)."""
-
-        pending = self.pending
-        return pending[1] if pending else self.config
-
     def apply_config(self, raw: dict[str, object], config: Config) -> None:
         """Switch to new options in place (main thread only)."""
 
@@ -282,45 +277,6 @@ class App:
         self.raw_options = raw
         _LOGGER.info("Removed retired option(s) %s; accounts are now checked weekly", ", ".join(retired))
 
-    def update_options(self, mutate: Callable[[dict[str, object]], None]) -> None:
-        """Change the saved options from the panel and apply them right away (any thread)."""
-
-        with self.options_lock:
-            try:
-                base = self.supervisor.fetch_options()
-            except SupervisorError as err:
-                # Never fall back to the start-up copy: it holds resolved !secret values.
-                raise PanelError("Home Assistant is not reachable; try again") from err
-            raw = copy.deepcopy(base)
-            mutate(raw)
-            try:
-                config = load_config(self.secrets.resolve_options(raw))
-            except (ConfigError, SecretError) as err:
-                raise PanelError(str(err)) from err
-            try:
-                self.supervisor.write_options(raw)
-            except SupervisorError as err:
-                raise PanelError("Home Assistant rejected the change; see the app log") from err
-            self.pending = (raw, config)
-        self.wake.set()
-
-    def check_options(self) -> None:
-        """Pick up edits made in the Configuration tab (polled)."""
-
-        try:
-            raw = self.supervisor.fetch_options()
-        except SupervisorError:
-            return
-        if raw == self.raw_options:
-            return
-        try:
-            config = load_config(self.secrets.resolve_options(raw))
-        except (ConfigError, SecretError) as err:
-            _LOGGER.error("Ignoring updated options until they are fixed: %s", err)  # noqa: TRY400 - no traceback needed
-            self.raw_options = raw
-            return
-        self.apply_config(raw, config)
-
     # -- Panel callbacks (HTTP thread) -------------------------------------------
     def panel_toggle(self, toggle_id: str, value: bool) -> None:
         """Persist and apply one panel switch."""
@@ -352,45 +308,6 @@ class App:
         return panel.build_state(self)
 
     # -- Notifications ----------------------------------------------------------
-    @property
-    def phones(self) -> dict[str, object]:
-        """Per-phone switches kept in /data (phone name -> notify)."""
-
-        return self.store.section("phones")
-
-    def refresh_phones(self) -> None:
-        """Re-list the phones linked to Home Assistant (new phones are notified by default)."""
-
-        found = self.supervisor.discover_mobile_targets()
-        if found is None:
-            return
-        with self.options_lock:
-            current = self.phones
-            merged = merge_discovered(current, found)
-            added = sorted(set(merged) - set(current))
-            removed = sorted(set(current) - set(merged))
-            first = not self.discovered and not added and not removed
-            self.discovered = found
-            if merged != current:
-                self.store.data["phones"] = merged
-                self.store.dirty = True
-        if added:
-            _LOGGER.info("Found phone(s): %s", ", ".join(added))
-        if removed:
-            _LOGGER.info("Phone(s) no longer linked: %s", ", ".join(removed))
-        if added or removed or first:
-            targets = effective_targets(self.discovered, self.phones)
-            _LOGGER.info("Notifications go to %d phone(s): %s", len(targets), ", ".join(targets) or "-")
-
-    def set_phone(self, name: str, value: bool) -> None:
-        """Panel switch for one phone (kept in /data, applies immediately)."""
-
-        with self.options_lock:
-            if name not in self.discovered:
-                raise PanelError("That phone is no longer linked to Home Assistant; reload the page")
-            self.phones[name] = value
-            self.store.dirty = True
-
     def notify(self, account: Account, title: str, message: str, *, bill: bool = False) -> None:
         """Send a notification for an account when enabled (``bill``: an unpaid-bill notice)."""
 

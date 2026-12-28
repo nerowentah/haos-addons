@@ -96,7 +96,7 @@ pyproject.toml             ruff settings for every app
   - The store name matches the folder name.
   - The `slug` and `image` never change after release, because changing them would make Home Assistant treat the app as new.
 - **Folder depth:** keep apps exactly one level below the root. The CI app finder only looks two levels deep.
-- **Shared modules:** the panel (`webui.py`, `web/`), `store.py`, `supervisor.py` and the safety helpers (`safefile.py`, `safehttp.py`, `redact.py`, `jsonval.py`) live in `shared/app/`. Every app ships a copy, because each image is built from its own folder only. Edit the file in `shared/app/`, then run `python tools/sync_shared.py`; CI fails when a copy differs (`python tools/sync_shared.py --check`).
+- **Shared modules:** the panel (`webui.py`, `web/`), `store.py`, `supervisor.py`, `apphost.py` (live options and phone switches) and the safety helpers (`safefile.py`, `safehttp.py`, `redact.py`, `jsonval.py`) live in `shared/app/`. Every app ships a copy, because each image is built from its own folder only. Edit the file in `shared/app/`, then run `python tools/sync_shared.py`; CI fails when a copy differs (`python tools/sync_shared.py --check`).
 
 ## Development
 

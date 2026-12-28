@@ -149,7 +149,7 @@ class AppSecretsTest(unittest.TestCase):
 
     def test_new_secret_after_start_is_not_used_as_a_password(self) -> None:
         self.sup.stored["mytnb_password"] = "!secret brand_new"
-        with self.assertLogs("power_tnb", "ERROR"):
+        with self.assertLogs("apphost", "ERROR"):
             self.app.check_options()
         self.assertEqual(self.app.config.accounts[0].mytnb_password.reveal(), "hunter2")
 

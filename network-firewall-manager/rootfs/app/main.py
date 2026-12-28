@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import logging
 import os
@@ -22,9 +21,10 @@ import procmap
 import procnet
 import redact
 import services
+from apphost import OptionsHost
 from config import Config, ConfigError, apply_log_level, load_config, load_options
 from store import Store
-from supervisor import Supervisor, SupervisorError, load_supervisor_token, merge_s6_environment
+from supervisor import Supervisor, load_supervisor_token, merge_s6_environment
 from webui import (
     PanelArgs,
     PanelError,
@@ -65,7 +65,7 @@ class Snapshot:
     names: dict[str, str] = field(default_factory=dict)
 
 
-class App:
+class App(OptionsHost):
     """Reads the host's sockets, applies the block rules the user asks for and serves the panel."""
 
     def __init__(  # noqa: PLR0913 - the tests inject the seams
@@ -115,10 +115,6 @@ class App:
         self.store.dirty = True
 
     # -- options ----------------------------------------------------------------------------
-    def view_config(self) -> Config:
-        pending = self.pending
-        return pending[1] if pending else self.config
-
     def apply_config(self, raw: dict[str, object], config: Config) -> None:
         old = self.config
         self.config = config
@@ -145,42 +141,11 @@ class App:
         except firewall.FirewallError as err:
             self.last_message = (str(err), "error")
 
-    def update_options(self, mutate: Callable[[dict[str, object]], None]) -> None:
-        """Change the saved options from the panel; applied on the next loop pass (any thread)."""
-
-        with self.options_lock:
-            try:
-                base = self.supervisor.fetch_options()
-            except SupervisorError as err:
-                raise PanelError("Home Assistant is not reachable; try again") from err
-            raw = copy.deepcopy(base)
-            mutate(raw)
-            try:
-                config = load_config(self.secrets.resolve_options(raw))
-            except (ConfigError, SecretError) as err:
-                raise PanelError(str(err)) from err
-            try:
-                self.supervisor.write_options(raw)
-            except SupervisorError as err:
-                raise PanelError("Home Assistant rejected the change; see the app log") from err
-            self.pending = (raw, config)
-        self.wake.set()
-
-    def check_options(self) -> None:
-        try:
-            raw = self.supervisor.fetch_options()
-        except SupervisorError:
-            return
-        if raw == self.raw_options:
-            return
-        try:
-            config = load_config(self.secrets.resolve_options(raw))
-        except (ConfigError, SecretError) as err:
-            _LOGGER.error("Ignoring updated options until they are fixed: %s", err)  # noqa: TRY400 - no traceback needed
-            self.raw_options = raw
-            return
-        self.apply_config(raw, config)
-        self.pending = None
+    def check_options(self) -> bool:
+        applied = super().check_options()
+        if applied:
+            self.pending = None
+        return applied
 
     # -- reading the host ---------------------------------------------------------------------
     def refresh(self) -> Snapshot:
