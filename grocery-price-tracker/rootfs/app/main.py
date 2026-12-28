@@ -156,8 +156,10 @@ class App(PhonesHost, OptionsHost):
             self._notify(title, message, "_failure")
 
     # -- jobs (one worker thread: checks can take minutes) ---------------------------------------
-    def enqueue(self, label: str, job: Callable[[], str | None]) -> None:
-        if self.busy == label or any(label == queued for queued, _job in list(self.jobs.queue)):
+    def enqueue(self, label: str, job: Callable[[], str | None], *, unique: bool = True) -> None:
+        """Queue a job; ``unique`` refuses a second one with the same label while the first waits or runs."""
+
+        if unique and (self.busy == label or any(label == queued for queued, _job in list(self.jobs.queue))):
             raise PanelError(f"{label} is already running")
         self.jobs.put((label, job))
 

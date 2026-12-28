@@ -153,6 +153,11 @@ class PanelTest(unittest.TestCase):
         assert moved is not None
         self.assertEqual(moved.barcode, "")  # another page: another pack until it is read
 
+    def test_url_adds_queue_behind_each_other(self) -> None:
+        for name in ("a", "b"):
+            self.act("inv.add", name=name, qty="0", urls=f"https://shop.example/{name}")
+        self.assertEqual(self.app.jobs.qsize(), 2)
+
     def test_bulk_urls_and_notes_on_several_lines(self) -> None:
         self.act("item.add", name="Kirei Kirei 250ml", notes="refill\nor bottle")
         item = self.db.items()[0]
