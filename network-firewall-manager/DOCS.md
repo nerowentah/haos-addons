@@ -37,7 +37,7 @@ protected_ports: []
 
 - **Overview:** counts, the mode the app is in and the settings.
 - **Ports & services:** listening ports (with a **Block** button) and the same ports grouped by service.
-- **Traffic:** open connections (inbound and outbound) and outbound destinations grouped by process, with first-seen times.
+- **Traffic:** open connections (inbound and outbound) and outbound destinations grouped by process, with first-seen times. The first-seen list is saved every 15 minutes and when the app stops, to spare the disk.
 - **Rules:** the block rules, **Add rule**, **Confirm** and **Remove all**.
 
 ## How blocking works
