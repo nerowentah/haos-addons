@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import compare
+import structured
 import units
 from db import COUNTRIES, CURRENCY, SYMBOL, DatabaseError, InventoryRow, Item, Offer, Vendor, VendorSpec
 from fx import KEEP_DAYS, Rates
@@ -712,7 +713,11 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
         cells: dict[str, object] = {
             "item": cell(
                 item.name,
-                sub=_subs(item.size or item.brand, f"to buy {_qty(entry.need)}" if entry.need else ""),
+                sub=_subs(
+                    item.size or item.brand,
+                    f"to buy {_qty(entry.need)}" if entry.need else "",
+                    "barcodes differ" if len(entry.barcodes) > 1 else "",
+                ),
                 strong=True,
             ),
             "cheapest": cheapest,
@@ -727,7 +732,9 @@ def _matrix_cards(view: View, vendors: Sequence[Vendor], by_vendor: dict[int, Ve
             table_row(
                 str(item.id),
                 cells,
-                search=" ".join(x for x in (item.name, item.brand, item.size, item.category, *stores) if x),
+                search=" ".join(
+                    x for x in (item.name, item.brand, item.size, item.category, *stores, *entry.barcodes) if x
+                ),
                 actions=[
                     button("item.show", "Prices", {"id": str(item.id)}, icon="mdi:chart-bar"),
                     _add_urls_button(item),
@@ -926,6 +933,7 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
                         ),
                     ),
                     "unit": _unit(row.unit_price, row.unit_label, row.currency) or "-",
+                    "barcode": row.barcode or "-",
                     "stock": "-" if row.in_stock is None else "Yes" if row.in_stock else "No",
                     "checked": cell(_when(row.checked), sub=row.note, tone="" if row.usable else "off"),
                 },
@@ -944,7 +952,8 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
         "wide": True,
         "title": f"Prices: {item.name}",
         "icon": "mdi:chart-bar",
-        "subtitle": "Every store's price, cheapest first per currency (greyed out: not used for the cheapest view)",
+        "subtitle": "Every store's price, cheapest first per currency (greyed out: not used for the cheapest view)"
+        + (". Barcodes differ: check the pack size and variant" if len(entry.barcodes) > 1 else ""),
         "stats": [
             stat("Cheapest anywhere", view.anywhere(entry)["text"]),
             stat("Target", item.target_price),
@@ -954,6 +963,7 @@ def _item_detail_card(view: View, entry: compare.ItemPrices) -> dict[str, object
                 column("store", "Store"),
                 column("price", "Price", align="right"),
                 column("unit", "Unit price"),
+                column("barcode", "Barcode"),
                 column("stock", "In stock"),
                 column("checked", "Checked"),
             ],
@@ -988,7 +998,7 @@ def _offers_card(
                     "product": cell(
                         offer.title or offer.url,
                         url=offer.url,
-                        sub=f"{vendor.name if vendor else '?'} · {item.name if item else 'not linked'}",
+                        sub=_subs(vendor.name if vendor else "?", item.name if item else "not linked", offer.barcode),
                     ),
                     "price": cell(
                         _money(currency, offer.price),
@@ -1026,6 +1036,13 @@ def _offers_card(
                         form=[
                             field("url", "Product page address", "url", required=True, value=offer.url),
                             _item_search(item=item),
+                            field(
+                                "barcode",
+                                "Barcode (UPC / EAN)",
+                                value=offer.barcode,
+                                placeholder="scan or type; optional",
+                                description="Empty: taken from the page, where the shop publishes one",
+                            ),
                         ],
                         form_title="Edit product URL",
                     ),
@@ -1198,7 +1215,16 @@ def _inventory_cards(  # noqa: PLR0915 - one card, many cells
                 },
                 actions=actions,
                 search=" ".join(
-                    x for x in (row.name, item.name if item else "", row.barcode, row.location, row.unit) if x
+                    x
+                    for x in (
+                        row.name,
+                        item.name if item else "",
+                        row.barcode,
+                        *(entry.barcodes if entry else ()),
+                        row.location,
+                        row.unit,
+                    )
+                    if x
                 ),
                 group=row.location,
             )
@@ -1688,7 +1714,14 @@ def action(app: App, action_id: str, args: PanelArgs) -> str | None:  # noqa: PL
                 raise PanelError("That product URL no longer exists")
             if not host_matches(vendor, url):
                 raise PanelError(f"The address must stay on {vendor.name}'s site")
+            typed = args.text("barcode", max_len=20)
+            barcode = structured.gtin(typed)
+            if typed and not barcode:
+                raise PanelError("That is not a barcode: check the digits (8, 12, 13 or 14 of them)")
             db.update_offer(offer_id, url=url, item_id=_linked_item(app, args))
+            # only what the user changed: the form sends back the value it showed
+            if "barcode" in args and barcode != offer.barcode:
+                db.set_barcode(offer_id, barcode)
             return "Saved; it is checked on the next run"
         if action_id == "offer.delete":
             db.delete_offer(_id(args))

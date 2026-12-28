@@ -49,6 +49,10 @@ REGULAR_KEYS = (
     "mrp",
 )
 ID_KEYS = ("productId", "product_id", "clientItemId", "sku", "id", "_id")
+BARCODE_KEYS = ("barcodes", "barcode", "gtin14", "gtin13", "gtin12", "gtin8", "gtin", "ean", "upc")
+GTIN_LENGTHS = (8, 12, 13, 14)
+# Magento shops often name a product's main picture after its barcode
+_IMAGE_BARCODE = re.compile(r"/media/catalog/product/(?:[^\"'?]*/)?(\d{12,14})(?!\d)[^/\"'?]*\.(?:jpe?g|png|webp)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +69,7 @@ class ProductData:
     external_id: str = ""
     url: str = ""
     method: str = ""  # which reader found it
+    barcode: str = ""  # a checked GTIN (UPC / EAN), "" when the shop publishes none
 
     @property
     def ok(self) -> bool:
@@ -90,6 +95,31 @@ def money(value: object) -> float | None:
     else:
         return None
     return round(number, 4) if number >= 0 else None
+
+
+def gtin(value: object) -> str:
+    """``value`` as a barcode with a valid check digit ("" otherwise). UPC-A and GTIN-14 compare as EAN-13."""
+
+    if not isinstance(value, str | int) or isinstance(value, bool):
+        return ""
+    digits = str(value).strip().replace(" ", "").replace("-", "")
+    if len(digits) not in GTIN_LENGTHS or not (digits.isascii() and digits.isdigit()) or not int(digits):
+        return ""
+    if sum(int(d) * (3 if index % 2 else 1) for index, d in enumerate(reversed(digits))) % 10:
+        return ""
+    if len(digits) == 12:  # noqa: PLR2004 - UPC-A
+        return "0" + digits
+    return digits[1:] if len(digits) == 14 and digits.startswith("0") else digits  # noqa: PLR2004 - GTIN-14
+
+
+def _barcode(node: dict[str, object], keys: tuple[str, ...] = BARCODE_KEYS) -> str:
+    for key in keys:
+        value = node.get(key)
+        for candidate in value if isinstance(value, list) else [value]:
+            found = gtin(candidate)
+            if found:
+                return found
+    return ""
 
 
 def _text(value: object) -> str:
@@ -165,6 +195,8 @@ def parse_jsonld(page: str) -> ProductData | None:
                     external_id=_text(node.get("sku") or node.get("productID") or node.get("gtin13")),
                     url=_text(offer.get("url") or node.get("url")),
                     method="json-ld",
+                    # mpn: some shops put the barcode there (the check digit rejects other part numbers)
+                    barcode=_barcode(node, (*BARCODE_KEYS, "mpn")) or _barcode(offer),
                 )
     return None
 
@@ -291,6 +323,7 @@ def product_from_dict(node: dict[str, object], method: str) -> ProductData | Non
         external_id=_text(ident) if not isinstance(ident, dict) else "",
         url=_text(node.get("slug") or node.get("url") or node.get("handle")),
         method=method,
+        barcode=_barcode(node),
     )
 
 
@@ -349,7 +382,20 @@ def parse_product_page(page: str, url: str) -> ProductData:
         raise ParseError("No product price in the page's structured data")
     if not found.title:
         found = replace(found, title=page_title(page))
+    if not found.barcode:
+        found = replace(found, barcode=_image_barcode(page))
     return found
+
+
+def _image_barcode(page: str) -> str:
+    """The barcode in the file name of the page's own picture (``og:image``)."""
+
+    for attrs in _META.findall(page):
+        found = {k.lower(): v[1:-1] for k, v in _ATTR.findall(attrs)}
+        if (found.get("property") or found.get("name") or "").lower() == "og:image":
+            match = _IMAGE_BARCODE.search(found.get("content", ""))
+            return gtin(match.group(1)) if match else ""
+    return ""
 
 
 def parse_listing(page: str) -> list[ProductData]:
@@ -392,6 +438,7 @@ def parse_shopify_product(data: object) -> ProductData:
         external_id=_text(data.get("id")),
         url=_text(data.get("url")) or f"/products/{_text(data.get('handle'))}",
         method="shopify-js",
+        barcode=_barcode(variant, ("barcode",)),
     )
 
 

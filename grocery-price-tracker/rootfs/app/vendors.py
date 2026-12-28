@@ -316,12 +316,15 @@ class ShopifyAdapter:
             for product in self._suggest(client, base, query):
                 if urlsplit(product.url).path.rstrip("/").rsplit("/", 1)[-1].lower() == handle:
                     return replace(product, url=url)
-        try:  # not found by its handle: the product's own JSON
+        # Not found by its handle. The page comes first: a delisted product answers 404 there, while the
+        # ``.js`` endpoint usually answers 429 and would hide that the product is gone.
+        page = client.request(url, accept="text/html")
+        try:  # the product's own JSON: the page's data can show the price before a promotion
             answer = client.request(f"{base}/products/{match.group(1)}.js", accept="application/json")
             return replace(structured.parse_shopify_product(json.loads(answer.body)), url=url)
         except (ValueError, ParseError) as err:  # ValueError: not JSON
-            _LOGGER.debug("Shopify .js of %s unreadable (%s); trying the product page", url, err)
-        return ProductPageAdapter().fetch(client, vendor, url)
+            _LOGGER.debug("Shopify .js of %s unreadable (%s); reading the product page", url, err)
+        return replace(structured.parse_product_page(page.text(), url), url=url)
 
     def probe(self, client: net.Polite, vendor: Vendor) -> Health:
         try:

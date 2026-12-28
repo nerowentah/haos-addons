@@ -21,7 +21,7 @@ from pathlib import Path
 
 from config import DATA_DB, SHARE_DB
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 COUNTRIES = ("MY", "SG")
 CURRENCY = {"MY": "MYR", "SG": "SGD"}
 SYMBOL = {"MYR": "RM", "SGD": "S$"}
@@ -212,6 +212,8 @@ class Offer:
     next_check: str | None
     manual: bool = False
     fails: int = 0  # failed checks in a row
+    barcode: str = ""
+    barcode_manual: bool = False  # typed by the user: a check does not overwrite it
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +341,8 @@ def _offer(row: sqlite3.Row) -> Offer:
         next_check=row["next_check"],
         manual=bool(row["manual"]),
         fails=row["fails"],
+        barcode=row["barcode"],
+        barcode_manual=bool(row["barcode_manual"]),
     )
 
 
@@ -443,6 +447,14 @@ class Database:
             # fails: failed checks in a row, which spaces out the retries of a page that stays unreadable
             self._conn.executescript(
                 "BEGIN; ALTER TABLE offers ADD COLUMN fails INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 6; COMMIT;"
+            )
+
+        if version < 7:  # noqa: PLR2004 - schema version
+            # barcode: the product's UPC / EAN at this store (pages differ between countries)
+            self._conn.executescript(
+                "BEGIN; ALTER TABLE offers ADD COLUMN barcode TEXT NOT NULL DEFAULT '';"
+                " ALTER TABLE offers ADD COLUMN barcode_manual INTEGER NOT NULL DEFAULT 0;"
+                " PRAGMA user_version = 7; COMMIT;"
             )
 
     def checkpoint(self) -> None:
@@ -684,8 +696,10 @@ class Database:
         try:
             with self.tx() as conn:
                 conn.execute(
-                    "UPDATE offers SET url = ?, item_id = ?, status = 'unchecked', fails = 0, next_check = ? WHERE id = ?",
-                    (url, item_id, now_iso(), offer_id),
+                    "UPDATE offers SET url = ?, item_id = ?, status = 'unchecked', fails = 0, next_check = ?,"
+                    " barcode = CASE WHEN url = ? THEN barcode ELSE '' END,"
+                    " barcode_manual = CASE WHEN url = ? THEN barcode_manual ELSE 0 END WHERE id = ?",
+                    (url, item_id, now_iso(), url, url, offer_id),
                 )
         except sqlite3.IntegrityError as err:
             raise DatabaseError("That product URL is already tracked for this vendor") from err
@@ -693,6 +707,15 @@ class Database:
     def link_offer(self, offer_id: int, item_id: int | None) -> None:
         with self.tx() as conn:
             conn.execute("UPDATE offers SET item_id = ? WHERE id = ?", (item_id, offer_id))
+
+    def set_barcode(self, offer_id: int, barcode: str) -> None:
+        """The user's own barcode ("" hands the field back to the checks)."""
+
+        with self.tx() as conn:
+            conn.execute(
+                "UPDATE offers SET barcode = ?, barcode_manual = ? WHERE id = ?",
+                (barcode, int(bool(barcode)), offer_id),
+            )
 
     def delete_offer(self, offer_id: int) -> None:
         with self.tx() as conn:
@@ -761,6 +784,7 @@ class Database:
         external_id: str | None = None,
         method: str | None = None,
         at: str | None = None,
+        barcode: str = "",
     ) -> bool:
         """Save one check (made at ``at``); returns True when the price changed (and then sets ``last_changed``)."""
 
@@ -783,6 +807,7 @@ class Database:
                 " currency = COALESCE(NULLIF(?, ''), currency), size = COALESCE(NULLIF(?, ''), size),"
                 " unit_price = ?, unit_label = COALESCE(?, unit_label), in_stock = ?,"
                 " external_id = COALESCE(NULLIF(?, ''), external_id), parse_method = COALESCE(?, parse_method),"
+                " barcode = CASE WHEN barcode_manual THEN barcode ELSE COALESCE(NULLIF(?, ''), barcode) END,"
                 " last_changed = CASE WHEN ? THEN ? ELSE last_changed END WHERE id = ?",
                 (
                     status,
@@ -801,6 +826,7 @@ class Database:
                     None if in_stock is None else int(in_stock),
                     external_id or "",
                     method,
+                    barcode,
                     int(changed),
                     at,
                     offer_id,

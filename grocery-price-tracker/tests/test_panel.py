@@ -111,6 +111,48 @@ class PanelTest(unittest.TestCase):
         self.act("item.delete", id=str(item.id))
         self.assertEqual(self.db.items(), [])
 
+    def test_barcodes_of_an_item_that_differ_are_marked(self) -> None:
+        self.act("item.add", name="Paste")
+        item = self.db.items()[0]
+        vendors = {v.key: v for v in self.db.vendors()}
+        mine = self.db.add_offer(vendors["jaya-grocer"].id, "https://www.jayagrocer.com/products/p", item_id=item.id)
+        theirs = self.db.add_offer(vendors["fairprice"].id, "https://www.fairprice.com.sg/product/p", item_id=item.id)
+        self.act(
+            "offer.edit",
+            id=str(mine),
+            item_id=str(item.id),
+            url="https://www.jayagrocer.com/products/p",
+            barcode="9556031159534",
+        )
+        self.db.record_check(
+            theirs, status="ok", reason="", valid=True, next_check="x", price=6.1, barcode="9556031159541"
+        )
+        self.db.record_check(mine, status="ok", reason="", valid=True, next_check="x", price=9, barcode="9556031159541")
+        saved = self.db.offer(mine)
+        assert saved is not None
+        self.assertEqual((saved.barcode, saved.barcode_manual), ("9556031159534", True))  # a check keeps the typed one
+        text = json.dumps(self.state())
+        self.assertIn("barcodes differ", text)
+        self.assertIn("9556031159541", text)
+        with self.assertRaises(webui.PanelError):
+            self.act(
+                "offer.edit",
+                id=str(mine),
+                item_id=str(item.id),
+                url="https://www.jayagrocer.com/products/p",
+                barcode="123",
+            )
+        self.act(
+            "offer.edit",
+            id=str(mine),
+            item_id=str(item.id),
+            url="https://www.jayagrocer.com/products/q",
+            barcode="9556031159534",
+        )
+        moved = self.db.offer(mine)
+        assert moved is not None
+        self.assertEqual(moved.barcode, "")  # another page: another pack until it is read
+
     def test_bulk_urls_and_notes_on_several_lines(self) -> None:
         self.act("item.add", name="Kirei Kirei 250ml", notes="refill\nor bottle")
         item = self.db.items()[0]
@@ -231,6 +273,7 @@ class PanelTest(unittest.TestCase):
             "https://www.jayagrocer.com/search/suggest.json",
             json.dumps({"resources": {"results": {"products": []}}}),
         )
+        self.transport.add(jaya, "<html></html>")
         self.transport.add(
             jaya + ".js",
             json.dumps({"id": 1, "title": "Kirei Kirei 250ml", "variants": [{"price": 990, "available": True}]}),

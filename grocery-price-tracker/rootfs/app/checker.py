@@ -287,6 +287,7 @@ class Checker:
                 external_id=product.external_id,
                 method=product.method,
                 at=iso(now),
+                barcode=product.barcode,
             )
             if changed:
                 self._maybe_notify(offer, vendor, before, product)

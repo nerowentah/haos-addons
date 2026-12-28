@@ -175,8 +175,31 @@ class AdapterTest(unittest.TestCase):
             "https://www.bites.com.my/products/milklab-full-cream-dairy-milk-1l-old.js",
             json.dumps({"id": 1, "title": "MILKLAB 1L", "variants": [{"price": 749, "available": True}]}),
         )
+        transport.add(gone_from_search, "<html></html>")
         product = vendors.ShopifyAdapter().fetch(client, shop, gone_from_search)
         self.assertEqual((product.price, product.method), (7.49, "shopify-js"))
+
+    def test_a_delisted_shopify_product_is_gone_not_rate_limited(self) -> None:
+        transport = FakeTransport()
+        transport.add("https://www.bites.com.my/search/suggest.json", '{"resources":{"results":{"products":[]}}}')
+        url = "https://www.bites.com.my/products/old-milk-1l"
+        transport.add(url, "not found", 404)
+        transport.add(url + ".js", "slow", 429)
+        shop = vendor("village-grocer", "shopify", "https://www.bites.com.my")
+        with self.assertRaises(net.Gone):
+            vendors.ShopifyAdapter().fetch(polite(transport), shop, url)
+        self.assertNotIn(url + ".js", transport.urls())
+
+    def test_an_unreadable_shopify_json_falls_back_to_the_page(self) -> None:
+        transport = FakeTransport()
+        transport.add("https://www.bites.com.my/search/suggest.json", '{"resources":{"results":{"products":[]}}}')
+        url = "https://www.bites.com.my/products/old-milk-1l"
+        transport.add(url, '<meta property="product:price:amount" content="7.49">')
+        transport.add(url + ".js", "<html></html>")
+        shop = vendor("village-grocer", "shopify", "https://www.bites.com.my")
+        product = vendors.ShopifyAdapter().fetch(polite(transport), shop, url)
+        self.assertEqual((product.price, product.method), (7.49, "opengraph"))
+        self.assertEqual(transport.urls().count(url), 1)
 
     def test_a_product_the_search_misses_by_its_full_handle_is_searched_by_its_words(self) -> None:
         transport = FakeTransport()
