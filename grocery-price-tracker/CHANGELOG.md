@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- **Venus Beauty barcodes are read.** Its pages name a placeholder picture first, which hid the product's.
+- **Restarting the app no longer marks pages Unreachable.** A page that was waiting its turn when the app stopped keeps its earlier result and is read later.
+
 ## 0.9.0
 
 - **Barcodes (UPC / EAN) per product URL.** Read from FairPrice, Venus Beauty and custom shops that publish them; scan or type the others with **Edit**. The **Prices** view shows them, the search boxes find them, and an item whose stores have different barcodes is marked **barcodes differ**.

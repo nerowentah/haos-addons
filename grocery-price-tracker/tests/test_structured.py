@@ -165,6 +165,14 @@ class BarcodeTest(unittest.TestCase):
         )
         self.assertEqual(structured.parse_product_page(page, "https://shop.example/p").barcode, "9556031159541")
 
+    def test_a_placeholder_picture_named_first_is_skipped(self) -> None:
+        page = (
+            '<meta property="product:price:amount" content="6.80">'
+            '<meta property="og:image" content="https://shop.example/images/placeholder/.jpg"/>'
+            '<meta property="og:image" content="https://shop.example/media/catalog/product/4/9/4902430504560_1_.jpg" />'
+        )
+        self.assertEqual(structured.parse_product_page(page, "https://shop.example/p").barcode, "4902430504560")
+
     def test_a_shopify_variant_barcode(self) -> None:
         data = {"title": "Milk", "variants": [{"price": 749, "barcode": "9556031159541"}]}
         self.assertEqual(structured.parse_shopify_product(data).barcode, "9556031159541")

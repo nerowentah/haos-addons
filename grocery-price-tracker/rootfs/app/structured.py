@@ -388,13 +388,14 @@ def parse_product_page(page: str, url: str) -> ProductData:
 
 
 def _image_barcode(page: str) -> str:
-    """The barcode in the file name of the page's own picture (``og:image``)."""
+    """The barcode in the file name of the page's own picture (``og:image``; a theme may name a placeholder first)."""
 
     for attrs in _META.findall(page):
         found = {k.lower(): v[1:-1] for k, v in _ATTR.findall(attrs)}
         if (found.get("property") or found.get("name") or "").lower() == "og:image":
             match = _IMAGE_BARCODE.search(found.get("content", ""))
-            return gtin(match.group(1)) if match else ""
+            if match:
+                return gtin(match.group(1))
     return ""
 
 
