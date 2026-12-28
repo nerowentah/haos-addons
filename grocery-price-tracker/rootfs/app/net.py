@@ -151,7 +151,6 @@ def bot_wall(status: int, body: bytes) -> str:
 @dataclass(slots=True)
 class _Robots:
     parser: urllib.robotparser.RobotFileParser | None  # None: everything allowed (no robots.txt)
-    deny_all: bool
     fetched: float
 
 
@@ -241,16 +240,15 @@ class Polite:
             )
         except (OSError, ValueError) as err:
             raise NetError(f"robots.txt of {host} could not be read: {err}") from err
-        if status in {HTTP_UNAUTHORIZED, HTTP_FORBIDDEN}:
-            entry = _Robots(None, True, self.clock())
-        elif status >= HTTP_SERVER_ERROR:
+        if status >= HTTP_SERVER_ERROR:
             raise NetError(f"robots.txt of {host} answered HTTP {status}", status=status)
-        elif status >= 400 or not body.strip() or body.lstrip()[:1] == b"<":  # missing (or an HTML page): no rules  # noqa: PLR2004
-            entry = _Robots(None, False, self.clock())
+        # Missing, refused (RFC 9309: any 4xx means "unavailable") or an HTML page: no rules.
+        if status >= 400 or not body.strip() or body.lstrip()[:1] == b"<":  # noqa: PLR2004
+            entry = _Robots(None, self.clock())
         else:
             parser = urllib.robotparser.RobotFileParser()
             parser.parse(body.decode("utf-8", errors="replace").splitlines())
-            entry = _Robots(parser, False, self.clock())
+            entry = _Robots(parser, self.clock())
         with self._lock:
             self._robots[scheme_host] = entry
         return entry
@@ -260,8 +258,6 @@ class Polite:
 
         parts = urlsplit(url)
         rules = self._robots_for(f"{parts.scheme}://{parts.netloc}")
-        if rules.deny_all:
-            return False
         return rules.parser is None or rules.parser.can_fetch(self.user_agent, url)
 
     # -- requests ---------------------------------------------------------------------------------
