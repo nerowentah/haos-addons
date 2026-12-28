@@ -82,7 +82,7 @@ class SpacingTest(unittest.TestCase):
         client.request("https://shop.example/p/1")  # robots.txt and a page: the fake clock sleeps
         client.stop = stop
         stop.set()
-        with self.assertRaises(net.NetError) as caught:
+        with self.assertRaises(net.BudgetSpent) as caught:
             client.request("https://shop.example/p/2")
         self.assertIn("stopping", str(caught.exception))
 

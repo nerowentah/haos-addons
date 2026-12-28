@@ -86,6 +86,10 @@ class BudgetSpent(NetError):
     kind = "budget"
 
 
+class Stopping(BudgetSpent):
+    """The app is stopping: like a spent budget, nothing is known about the page, so nothing is recorded."""
+
+
 @dataclass(slots=True)
 class Response:
     status: int
@@ -203,9 +207,9 @@ class Polite:
             if self.stop is None:
                 self.sleep(wait)
             elif self.stop.wait(wait):
-                raise NetError("The app is stopping")
+                raise Stopping("The app is stopping")
         if self.stop is not None and self.stop.is_set():
-            raise NetError("The app is stopping")
+            raise Stopping("The app is stopping")
 
     def pause(self, seconds: float) -> None:
         """Wait ``seconds`` (a pending wait ends at once when the app stops, with NetError)."""
@@ -213,7 +217,7 @@ class Polite:
         if self.stop is None:
             self.sleep(seconds)
         elif self.stop.wait(seconds):
-            raise NetError("The app is stopping")
+            raise Stopping("The app is stopping")
 
     def _rate_limited(self, host: str, seconds: float, path: str) -> RateLimited:
         with self._lock:
