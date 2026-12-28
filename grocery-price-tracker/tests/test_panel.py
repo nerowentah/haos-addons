@@ -409,7 +409,19 @@ class PanelTest(unittest.TestCase):
         self.assertEqual((by_label["Cheapest!"]["text"], by_label["Cheapest!"]["chip"]), ("≈ RM 6.72", "Cold Storage"))
         self.assertEqual((by_label["Cold Storage"]["fill"], by_label["Village Grocer"]["fill"]), ("good", "bad"))
         self.assertEqual(by_label["Jaya Grocer"]["fill"], "")
-        self.assertEqual(by_label["FairPrice"]["text"], "N/A")
+        self.assertNotIn("FairPrice", by_label)  # no price anywhere in that column
+        blocked = self.db.add_offer(vendors["fairprice"].id, "https://www.fairprice.com.sg/product/milk", item_id=item)
+        self.db.record_check(blocked, status="gone", reason="404", valid=False, next_check=NOW.isoformat())
+        other = self.db.add_item("Tea")
+        tea = self.db.add_offer(vendors["fairprice"].id, "https://www.fairprice.com.sg/product/tea", item_id=other)
+        self.db.record_check(
+            tea, status="ok", reason="", valid=True, next_check=NOW.isoformat(), price=3.0, at=NOW.isoformat()
+        )
+        card = next(d for d in walk(self.state()) if d.get("id") == "items")
+        model = json.loads(json.dumps(card["table"]))
+        labels = {c["key"]: c["label"] for c in model["columns"]}
+        milk = next(r for r in model["rows"] if r["id"] == str(item))
+        self.assertEqual({labels[k]: v for k, v in milk["cells"].items()}["FairPrice"]["text"], "Gone")
         self.assertIn("Last updated", model["note"])
 
     def test_a_job_runs_only_once_at_a_time(self) -> None:

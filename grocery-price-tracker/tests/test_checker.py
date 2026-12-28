@@ -94,6 +94,7 @@ class CheckerTest(unittest.TestCase):
         )
         for error, status in cases:
             with self.subTest(status=status):
+                self.db.update_offer(self.offer, url=self.url, item_id=self.item)  # no failures behind it
                 self.adapter.answers[self.url] = error
                 self.check()
                 offer = self.saved()
@@ -107,6 +108,52 @@ class CheckerTest(unittest.TestCase):
         offer = self.saved()
         assert offer.next_check is not None
         self.assertEqual(dt.datetime.fromisoformat(offer.next_check) - NOW, dt.timedelta(hours=1))
+
+    def wait_after_check(self) -> dt.timedelta:
+        self.check()
+        offer = self.saved()
+        assert offer.next_check is not None
+        return dt.datetime.fromisoformat(offer.next_check) - NOW
+
+    def test_a_page_that_keeps_failing_is_read_less_and_less_often(self) -> None:
+        self.adapter.answers[self.url] = net.RateLimited("slow down", 120)
+        waits = [self.wait_after_check() for _ in range(4)]
+        day, week = dt.timedelta(days=1), dt.timedelta(days=7)
+        self.assertEqual(waits, [dt.timedelta(minutes=2), day, week, week])
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5)
+        self.check()
+        self.assertEqual(self.saved().fails, 0)
+        self.adapter.answers[self.url] = net.Gone("404")
+        self.assertEqual([self.wait_after_check() for _ in range(2)], [day, week])
+
+    def test_a_run_out_of_requests_saves_nothing(self) -> None:
+        self.adapter.answers[self.url] = net.BudgetSpent("used up")
+        self.assertEqual(self.checker.run_due(), (0, 0, 0))
+        offer = self.saved()
+        self.assertEqual((offer.status, offer.fails, offer.next_check), ("unchecked", 0, NOW.isoformat()))
+
+    def test_validity_keeps_a_vendors_status_when_it_could_not_be_probed(self) -> None:
+        self.db.set_vendor_status(self.vendor.id, "ok", "fine")
+        self.adapter.health = Health("budget", "used up")
+        self.assertNotIn(self.vendor.id, self.checker.validity())
+        vendor = self.db.vendor(self.vendor.id)
+        assert vendor is not None
+        self.assertEqual(vendor.status, "ok")
+
+    def test_validity_leaves_a_page_that_keeps_failing_until_it_is_due(self) -> None:
+        self.adapter.answers[self.url] = net.Gone("404")
+        self.check()
+        self.check()
+        self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5)
+        self.checker.validity()
+        self.assertEqual(self.saved().status, "gone")
+
+    def test_tracking_parameters_are_dropped_from_a_pasted_url(self) -> None:
+        url = "https://coldstorage.com.sg/product/tea?_pos=3&_sid=abc&variant=2&utm_source=x"
+        clean = "https://coldstorage.com.sg/product/tea?variant=2"
+        self.adapter.answers[clean] = ProductData(title="Tea", price=2.0)
+        self.checker.add_urls([url], None)
+        self.assertIn(clean, [o.url for o in self.db.offers()])
 
     def test_last_changed_moves_only_when_the_price_does(self) -> None:
         self.adapter.answers[self.url] = ProductData(title="Milk", price=5.5)

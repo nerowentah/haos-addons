@@ -24,7 +24,7 @@ import logging
 import re
 from dataclasses import dataclass, replace
 from typing import Protocol
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import net
 import structured
@@ -35,6 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 
 SEARCH_LIMIT = 10
 MAX_QUERY = 80
+SHORT_QUERY_WORDS = 4
+TRACKING_PARAMS = frozenset({"_pos", "_sid", "_ss", "_psq", "_psid", "_fid", "fbclid", "gclid"})
 
 PRESETS: tuple[VendorSpec, ...] = (
     VendorSpec("lotuss", "Lotus's", "MY", "productpage", "https://www.lotuss.com.my", preset=True),
@@ -154,7 +156,7 @@ class VendorError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Health:
-    status: str  # ok | blocked | changed | down | rate_limited
+    status: str  # ok | blocked | changed | down | rate_limited | gone | budget
     reason: str
 
 
@@ -186,6 +188,20 @@ def absolute(vendor: Vendor, url: str) -> str:
     return urljoin(store_base(vendor) + "/", path.lstrip("/"))
 
 
+def clean_url(url: str) -> str:
+    """``url`` without the tracking parameters a shop's search or an advert adds (others may name the product)."""
+
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = [
+        (name, value)
+        for name, value in parse_qsl(parts.query, keep_blank_values=True)
+        if name not in TRACKING_PARAMS and not name.startswith("utm_")
+    ]
+    return urlunsplit(parts._replace(query=urlencode(kept)))
+
+
 def host_matches(vendor: Vendor, url: str) -> bool:
     """Whether ``url`` is on this vendor's site (any outlet of it)."""
 
@@ -196,7 +212,9 @@ def host_matches(vendor: Vendor, url: str) -> bool:
 
 def _health_from(err: Exception) -> Health:
     kind = getattr(err, "kind", "down")
-    return Health(kind if kind in {"blocked", "changed", "down", "rate_limited", "gone"} else "down", str(err))
+    return Health(
+        kind if kind in {"blocked", "changed", "down", "rate_limited", "gone", "budget"} else "down", str(err)
+    )
 
 
 def _clean_query(query: str) -> str:
@@ -279,9 +297,8 @@ class ShopifyAdapter:
         return structured.parse_shopify_suggest(data)
 
     def search(self, client: net.Polite, vendor: Vendor, query: str) -> list[ProductData]:
-        return rank(
-            [replace(p, url=absolute(vendor, p.url)) for p in self._suggest(client, store_base(vendor), query)], query
-        )
+        found = self._suggest(client, store_base(vendor), query)
+        return rank([replace(p, url=clean_url(absolute(vendor, p.url))) for p in found], query)
 
     def fetch(self, client: net.Polite, vendor: Vendor, url: str) -> ProductData:
         parts = urlsplit(url)
@@ -290,9 +307,15 @@ class ShopifyAdapter:
             return ProductPageAdapter().fetch(client, vendor, url)
         handle = match.group(1).lower()
         base = f"https://{parts.netloc}"
-        for product in self._suggest(client, base, handle.replace("-", " ")):
-            if product.url.rstrip("/").rsplit("/", 1)[-1].lower() == handle:
-                return replace(product, url=url)
+        words = handle.split("-")
+        # sizes and Shopify's "-1" suffixes are often not in the title, so a shorter second search may find it
+        short = [w for w in words if not any(c.isdigit() for c in w)][:SHORT_QUERY_WORDS]
+        for query in dict.fromkeys((" ".join(words), " ".join(short))):
+            if not query:
+                continue
+            for product in self._suggest(client, base, query):
+                if urlsplit(product.url).path.rstrip("/").rsplit("/", 1)[-1].lower() == handle:
+                    return replace(product, url=url)
         try:  # not found by its handle: the product's own JSON
             answer = client.request(f"{base}/products/{match.group(1)}.js", accept="application/json")
             return replace(structured.parse_shopify_product(json.loads(answer.body)), url=url)

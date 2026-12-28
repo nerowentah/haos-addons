@@ -117,6 +117,7 @@ class App:
         self.jobs: queue.Queue[tuple[str, Callable[[], str | None]]] = queue.Queue()
         self.busy: str | None = None
         self.last_job: tuple[str, str] | None = None
+        self.job_tone = "ok"  # how the running job's message is shown
         self.search_result: SearchResult | None = None
         self.selected_item: int | None = None
         self.selected_from = "items"  # the section that shows the selected item's prices
@@ -228,10 +229,11 @@ class App:
 
     def run_job(self, label: str, job: Callable[[], str | None]) -> None:
         self.busy = label
+        self.job_tone = "ok"
         try:
             message = job()
             if message:
-                self.last_job = (message, "ok")
+                self.last_job = (message, self.job_tone)
         except JOB_ERRORS as err:
             _LOGGER.error("%s: %s", label, err)  # noqa: TRY400 - the message says it all
             self.last_job = (f"{label}: {err}", "error")
@@ -252,6 +254,8 @@ class App:
             raise
         message = f"Checked {checked} product URLs: {changed} price changes, {failed} failed"
         self.db.finish_run(run, ok=failed == 0, checked=checked, changed=changed, errors=failed, message=message)
+        if failed:
+            self.job_tone = "warn"
         if checked:
             _LOGGER.info("%s", message)
             return message
@@ -263,6 +267,8 @@ class App:
         bad = [h for h in health.values() if h.status != "ok"]
         message = f"Validity check: {len(health) - len(bad)} of {len(health)} vendors readable"
         self.db.finish_run(run, ok=not bad, checked=len(health), errors=len(bad), message=message)
+        if bad:
+            self.job_tone = "warn"
         self.store.data["validity_day"] = self.clock().astimezone().date().isoformat()
         self.store.dirty = True
         cutoff = (self.clock() - dt.timedelta(days=self.config.history_days)).date().isoformat()

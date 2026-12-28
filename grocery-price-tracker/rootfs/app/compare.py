@@ -13,7 +13,9 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
+import units
 from db import CURRENCY, InventoryRow, Item, Offer, Vendor
 from fx import Rates
 
@@ -39,6 +41,7 @@ class PriceRow:
     note: str = ""
     offer_id: int | None = None
     group: str = ""  # the matrix column: the vendor's chain
+    size: str = ""  # the pack size as a label ("350 g"), "" when unknown
 
     @property
     def rank_key(self) -> tuple[float, float]:
@@ -50,6 +53,32 @@ class ItemPrices:
     item: Item
     need: float
     rows: list[PriceRow] = field(default_factory=list)
+    problems: dict[str, str] = field(default_factory=dict)  # matrix column -> why a page there has no price
+
+    @property
+    def by_unit(self) -> bool:
+        """Whether every usable price has a unit price in the same unit, so packs can be compared by it."""
+
+        usable = [r for r in self.rows if r.usable]
+        return all(r.unit_price is not None for r in usable) and len({r.unit_label for r in usable}) == 1
+
+    @property
+    def sizes_differ(self) -> bool:
+        return len({r.size for r in self.rows if r.usable and r.size}) > 1
+
+    def comparable(self, row: PriceRow, rates: Rates | None, display: str) -> float | None:
+        """What ``row`` is ranked by across stores, in ``display``: the unit price when ``by_unit``."""
+
+        value = row.unit_price if self.by_unit and row.unit_price is not None else row.price
+        if row.currency == display:
+            return value
+        return rates.convert(value, row.currency, display) if rates else None
+
+    def best_value(self, rates: Rates | None, display: str) -> PriceRow | None:
+        """The best buy in either country: by unit price when the packs allow it, else by pack price."""
+
+        found = [(v, r) for r in self.rows if r.usable and (v := self.comparable(r, rates, display)) is not None]
+        return min(found, key=lambda pair: (pair[0], pair[1].rank_key))[1] if found else None
 
     def best(self, currency: str) -> PriceRow | None:
         usable = [r for r in self.rows if r.usable and r.currency == currency]
@@ -120,6 +149,15 @@ def needed(item: Item, inventory: Sequence[InventoryRow]) -> float:
     return round(item.to_buy_qty + short, 3)
 
 
+def _size_label(offer: Offer) -> str:
+    size = (
+        units.parse_size(offer.size)
+        or units.parse_size(offer.title)
+        or units.parse_size(urlsplit(offer.url).path.replace("-", " "))
+    )
+    return size.label if size else ""
+
+
 def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -> PriceRow | None:
     if offer.price is None:
         return None
@@ -154,6 +192,7 @@ def offer_row(offer: Offer, vendor: Vendor, now: dt.datetime, parse_days: int) -
         note=note,
         offer_id=offer.id,
         group=VENDOR_CHAIN.get(vendor.key, vendor.name),
+        size=_size_label(offer),
     )
 
 
@@ -180,6 +219,8 @@ def build(  # noqa: PLR0913 - everything the view combines
             row = offer_row(offer, vendor, moment, parse_days)
             if row is not None:
                 entry.rows.append(row)
+            elif offer.status not in {"ok", "unchecked"}:
+                entry.problems[VENDOR_CHAIN.get(vendor.key, vendor.name)] = offer.status
         entry.rows.sort(key=lambda r: (not r.usable, r.currency, r.rank_key))
         out.append(entry)
     return out

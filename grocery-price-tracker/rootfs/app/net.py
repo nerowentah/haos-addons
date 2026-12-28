@@ -215,11 +215,11 @@ class Polite:
         elif self.stop.wait(seconds):
             raise NetError("The app is stopping")
 
-    def _rate_limited(self, host: str, seconds: float) -> RateLimited:
+    def _rate_limited(self, host: str, seconds: float, path: str) -> RateLimited:
         with self._lock:
             self._cooldown[host] = self.clock() + seconds
         return RateLimited(
-            f"{host} asked to slow down (HTTP 429); trying again in {int(seconds // 60) + 1} min", seconds
+            f"{host} asked to slow down (HTTP 429 on {path}); trying again in {int(seconds // 60) + 1} min", seconds
         )
 
     # -- robots.txt --------------------------------------------------------------------------------
@@ -295,6 +295,7 @@ class Polite:
                 retry_after_seconds(
                     answer_headers.get("retry-after"), default=self.retry_defaults.get(host, DEFAULT_RETRY_AFTER)
                 ),
+                urlsplit(url).path or "/",
             )
         if status in {HTTP_NOT_FOUND, HTTP_GONE}:
             raise Gone(f"{host} says the page does not exist (HTTP {status})", status=status)

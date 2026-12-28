@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+- **A page that keeps failing is read less often.** A store's short wait is used once, then the page is read again a day later, then once per parse interval. Before, a page answering 429 was read again every few minutes, for weeks.
+- **The daily validity check no longer marks stores Unreachable** because retrying failed pages used up its requests: every store is checked first, and one it could not reach keeps its earlier status.
+- **Cheapest! compares pack sizes fairly.** Where every price of an item has a pack size in the same unit, the best buy is picked by unit price; otherwise by pack price, marked "sizes differ". Store cells show the size and unit price.
+- **Comparison table:** a store with no price for any item is left out, and a cell says Blocked, Gone, Unreadable, Failed or Waiting instead of N/A when its page could not be read.
+- A check with failures shows as a warning, and the log names each page that was not read and why.
+- A product the store's search misses by its full address is searched again with fewer words. Tracking parameters are dropped from added product URLs.
+
 ## 0.7.5
 
 - Rebuilt on the latest Home Assistant base image (2026.11.1). Nothing else changes.
