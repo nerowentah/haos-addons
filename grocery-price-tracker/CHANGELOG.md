@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5
+
+- Rebuilt on the latest Home Assistant base image (2026.12.0). Nothing else changes.
+
 ## 0.9.4
 
 - **A refused `robots.txt` no longer blocks the whole shop.** When a shop answers 401 or 403 for the file
