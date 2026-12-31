@@ -74,8 +74,10 @@ updates:
         group-by: dependency-name
         patterns: ["*"]
 
-  # requirements-dev.txt: only the tools move. The libraries mirror the
-  # versions of the Alpine packages in the images and change with the base image.
+  # requirements-dev.txt: only the tools move. paho-mqtt and websocket-client
+  # mirror the Alpine packages in the images. cryptography is held near the
+  # version Alpine ships, but a security fix must still get a PR: an ignore with
+  # update-types applies to version updates only.
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
@@ -98,7 +100,10 @@ updates:
       - dependency-name: "paho-mqtt"
       - dependency-name: "websocket-client"
       - dependency-name: "cryptography"
-      - dependency-name: "pyyaml"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       python-deps:
         applies-to: version-updates
