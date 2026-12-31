@@ -5,15 +5,10 @@ from __future__ import annotations
 import copy
 import sys
 import tempfile
-import types
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rootfs" / "app"))
-if "websocket" not in sys.modules:  # websocket-client ships in the app image; these tests never open a socket
-    stub = types.ModuleType("websocket")
-    vars(stub)["WebSocketException"] = type("WebSocketException", (Exception,), {})
-    sys.modules["websocket"] = stub
 
 import config
 import main
