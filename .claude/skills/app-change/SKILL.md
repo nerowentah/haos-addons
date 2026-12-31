@@ -50,8 +50,8 @@ Renaming or removing an option drops the value users have set. Ask before you do
 ## 4. Checks, one at a time, stopping at the first failure
 
 ```sh
-ruff check <changed .py files>
-ruff format --check <changed .py files>
+ruff check .
+ruff format --check .
 python -B tools/sync_shared.py --check
 python -B .github/scripts/check_schema.py <app>
 python -B -m unittest discover -s <app>/tests     # each affected app; shared/tests when shared/ changed
@@ -59,7 +59,8 @@ node .githooks/run.mjs pre-push                   # mypy, with the right MYPYPAT
 codespell --config .github/linters/.codespellrc <changed files>
 ```
 
-Install the tools with `pip install -r requirements-dev.txt` if they are missing.
+Install the tools with `pip install -r requirements-dev.txt`, and run it again when the hooks report a version that
+does not match the pins.
 
 ## 5. Commit
 

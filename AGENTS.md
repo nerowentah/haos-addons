@@ -40,16 +40,18 @@ host names, IP addresses, tokens, account details or personal data.
 
 The hooks are the source of truth: `.githooks/checks.mjs`, run by `.githooks/run.mjs`.
 
-- **Pre-commit**, in order, on the staged files that match each check:
-  1. `ruff check`
-  2. `ruff format --check`
-  3. `codespell --config .github/linters/.codespellrc`
-  4. `python -B tools/sync_shared.py --check`, when `shared/` or an app's `rootfs/app/` changes
-  5. `python -B .github/scripts/check_schema.py`, when a `config.yaml` or translation changes
-  6. `python -B -m unittest discover -s <app>/tests` for each touched app. A change under `shared/` or `tools/`
+- **Pre-commit**, in order. The checks run in a temporary export of the staged files, so an edit you did not stage
+  is not checked and cannot make a check pass:
+  1. the installed `ruff` and `codespell` are the versions pinned in `requirements-dev.txt`
+  2. `ruff check .`, when a Python or Markdown file or `pyproject.toml` changes
+  3. `ruff format --check .`, for the same files
+  4. `codespell --config .github/linters/.codespellrc`, on the staged files
+  5. `python -B tools/sync_shared.py --check`, when `shared/` or an app's `rootfs/app/` changes
+  6. `python -B .github/scripts/check_schema.py`, when a `config.yaml` or translation changes
+  7. `python -B -m unittest discover -s <app>/tests` for each touched app. A change under `shared/` or `tools/`
      runs every app's tests and `shared/tests`.
-- **Pre-push**: mypy for `shared/app`, `shared/tests` and `tools`, then for each app, with `MYPYPATH` set to that
-  app's `rootfs/app`. `node .githooks/run.mjs pre-push` runs the same set by hand.
+- **Pre-push**: the installed mypy is the pinned version, then mypy for `shared/app`, `shared/tests` and `tools`,
+  then for each app, with `MYPYPATH` set to that app's `rootfs/app`. `node .githooks/run.mjs pre-push` runs the same set by hand.
 - Run checks one at a time, in order, and stop at the first failure. Never `git commit --no-verify`, and never set
   `HOOKS_ALLOW_MISSING=1` to get past a real failure. It is only for a tool that is not installed, and you must
   say which check you skipped.

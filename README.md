@@ -102,13 +102,13 @@ pyproject.toml             ruff settings for every app
 
 ```bash
 ruff check . && ruff format --check .
-python -m unittest discover -s tnb-usage-checker/tests       # needs paho-mqtt and websocket-client
+python -m unittest discover -s tnb-usage-checker/tests        # needs paho-mqtt and websocket-client
 python -m unittest discover -s lg-webos-devmode-mgmt/tests
-python -m unittest discover -s mobile-device-manager/tests
-python -m unittest discover -s ranhill-saj-bill-checker/tests
+python -m unittest discover -s mobile-device-manager/tests    # needs websocket-client
+python -m unittest discover -s ranhill-saj-bill-checker/tests # needs paho-mqtt
 python -m unittest discover -s token-manager/tests
 python -m unittest discover -s cloudflare-tunnel/tests
-python -m unittest discover -s ssl-cert-manager/tests        # needs cryptography
+python -m unittest discover -s ssl-cert-manager/tests         # needs cryptography
 python -m unittest discover -s storage-optimizer/tests
 python -m unittest discover -s grocery-price-tracker/tests
 python -m unittest discover -s network-firewall-manager/tests

@@ -10,9 +10,14 @@
 //   advisory  a failure is reported but does not block
 //   optional  a missing tool is reported as SKIPPED instead of failing
 //
+// stagedTree: true in checks.mjs runs the pre-commit checks in a temporary
+// export of the index, so they see exactly what the commit will hold. Leave it
+// out where checks need untracked files such as node_modules.
+//
 // A missing required tool fails the hook. HOOKS_ALLOW_MISSING=1 skips it instead.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import checks from './checks.mjs';
@@ -30,6 +35,16 @@ function git(args) {
 }
 
 const gitList = (args) => git(args).split('\0').filter(Boolean);
+
+// Where the checks run: the repository, or the export of the index.
+let checkRoot = root;
+
+function useStagedTree() {
+  checkRoot = mkdtempSync(path.join(os.tmpdir(), 'pre-commit-'));
+  process.on('exit', () => rmSync(checkRoot, { recursive: true, force: true, maxRetries: 3 }));
+  process.on('SIGINT', () => process.exit(130));
+  git(['checkout-index', '--all', `--prefix=${checkRoot.replaceAll('\\', '/')}/`]);
+}
 
 // Git exports these to hooks. A test that runs git in a temporary directory
 // would otherwise operate on this repository.
@@ -50,7 +65,7 @@ function cleanEnv(extra) {
 function execute(argv, check) {
   const [command, ...args] = argv;
   const options = {
-    cwd: path.resolve(root, check.cwd ?? '.'),
+    cwd: path.resolve(checkRoot, check.cwd ?? '.'),
     env: cleanEnv(check.env),
     stdio: 'inherit'
   };
@@ -84,7 +99,7 @@ function chunks(files) {
 }
 
 function commandsFor(check, files) {
-  if (typeof check.run === 'function') return check.run(files, root);
+  if (typeof check.run === 'function') return check.run(files, checkRoot);
   if (!check.files) return [check.run];
   const relative = files.map((file) => path.posix.relative(check.cwd ?? '.', file));
   const groups = check.each ? relative.map((file) => [file]) : chunks(relative);
@@ -92,7 +107,7 @@ function commandsFor(check, files) {
 }
 
 function runCheck(check, files) {
-  const absent = (check.needs ?? []).find((need) => !existsSync(path.resolve(root, need)));
+  const absent = (check.needs ?? []).find((need) => !existsSync(path.resolve(checkRoot, need)));
   if (absent) return missing(check, absent);
 
   const commands = commandsFor(check, files);
@@ -162,7 +177,9 @@ function preCommit() {
 
   const present = gitList(['diff', '--cached', '--name-only', '-z', '--diff-filter=ACMR']);
   const touched = gitList(['diff', '--cached', '--name-only', '-z', '--no-renames']);
-  if (!checks.lintStaged) {
+  if (checks.stagedTree) {
+    useStagedTree();
+  } else if (!checks.lintStaged) {
     const unstaged = new Set(gitList(['diff', '--name-only', '-z']));
     const partial = present.filter((file) => unstaged.has(file));
     if (partial.length > 0) {

@@ -2,15 +2,20 @@
 #   pip install -r requirements-dev.txt
 #
 # Tools: exact versions, updated by Dependabot.
-ruff==0.17.7
+# The git hooks fail when the installed ruff, mypy or codespell is another version.
+# CI's spelling check installs its own codespell (CODESPELL_VERSION in shared-ci.yml).
+ruff==0.17.8
 mypy==2.5.0
+codespell==2.4.3
+# For .github/scripts/check_schema.py; no image installs it.
+pyyaml==6.0.5
 
 # Libraries: the versions of the Alpine 3.24 packages the images install
-# (py3-paho-mqtt, py3-websocket-client, py3-yaml), so the tests run against
-# what ships. Update them together with the base image.
+# (py3-paho-mqtt, py3-websocket-client). The images take whatever Alpine has when
+# they are built, which is every Wednesday and not only when the base image
+# changes, and nothing compares the versions: check them when you touch this file.
 paho-mqtt==1.6.1
 websocket-client==1.9.0
-pyyaml==6.0.3
 
 # cryptography is the exception: Alpine 3.24 ships py3-cryptography 47.0.0, but
 # CI installs the PyPI wheel, and the wheels before 50.0.0 carry open advisories
