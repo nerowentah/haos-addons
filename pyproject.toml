@@ -38,7 +38,13 @@ extend-select = [
   "BLE",  # flake8-blind-except
   "PGH003", # a "type: ignore" names its error code
 ]
-ignore = ["E501"]
+ignore = [
+  "E501",
+  # Executable bits: s6 starts every service with "python3 /app/...", so nothing
+  # needs them, and ruff cannot check them on Windows, only in CI.
+  "EXE001",
+  "EXE002",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "shared/**/*.py" = [
